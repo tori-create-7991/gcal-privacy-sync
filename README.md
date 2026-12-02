@@ -22,11 +22,14 @@
 │   ├── Events.gs             # 作成・更新・説明文
 │   ├── OrganizerRouting.gs   # 主催者でコピー先切替（任意）
 │   ├── InviteRuleMatching.gs # ルール判定（Calendar API イベント用）
+│   ├── Graph.gs              # 会社 Outlook カレンダー（Microsoft Graph）の疎通確認
+│   ├── Properties.gs         # スクリプトプロパティの設定（set-props から呼ぶ）
 │   ├── Utils.gs / Debug.gs / Triggers.gs
 │   └── appsscript.json
 ├── scripts/
 │   ├── inject-sync-pairs.js  # CI で SYNC_PAIRS_JSON を注入
-│   └── build-flow-package.js # Power Automate インポート用 zip を生成
+│   ├── build-flow-package.js # Power Automate インポート用 zip を生成
+│   └── set-props.js          # .env.local をスクリプトプロパティに送る
 ├── power-automate/
 │   └── flow-definition.json  # Outlook 側コピーフローの定義（任意）
 ├── .github/workflows/deploy.yml
@@ -407,6 +410,57 @@ Outlook側の予定表はIDではなく名前で実行時に探すため、イ�
 - 必ず新しい設定がデプロイされてから実行してください。古い設定のまま実行すると、新しく追加したコピー元のコピーが削除対象になります
 - 対象は、現在の設定でコピー先になっているカレンダーの、同期期間内（`DAYS_BEFORE`〜`DAYS_AFTER`）の予定です。どのペアのコピー先でもなくなったカレンダーは走査しないので、コピー先から完全に外す場合は、外す前に `clearSyncedEventsForPair()` で消してください
 - このスクリプトが作ったコピー以外（手入力の予定など）は削除しません
+
+## 会社 Outlook カレンダー（Microsoft Graph）の疎通確認
+
+GAS から Microsoft Graph で会社の Outlook カレンダーを読めるかを確かめます。読み取りしかしません。
+秘密の値はコードにも GitHub にも置かず、スクリプトプロパティにだけ入れます。
+
+### 1. 会社テナントでアプリを登録する（Entra ID）
+
+1. Entra 管理センター → **App registrations** → **New registration**
+   - Supported account types: **この組織ディレクトリのみ（シングルテナント）**
+   - Redirect URI: **Web** / `https://script.google.com/macros/d/<SCRIPT_ID>/usercallback`
+     （`<SCRIPT_ID>` は本番 GAS のスクリプト ID。`graphShowAuthUrl()` のログにも出ます）
+2. **API permissions** → Microsoft Graph → 委任されたアクセス許可 → `Calendars.ReadWrite` と `offline_access`
+3. **Certificates & secrets** → New client secret（最長 24 か月。期限前に作り直して入れ直す）
+4. Overview の **Directory (tenant) ID** と **Application (client) ID**、作ったシークレットの **Value** を控える
+
+### 2. スクリプトプロパティに入れる
+
+**A. コマンドで入れる（`npm run set-props`）**
+
+`gws` の Apps Script API（`scripts.run`）で `setScriptProperties` を呼びます。初回だけ次の準備が必要です。
+
+1. GAS エディタ → プロジェクトの設定 → Google Cloud Platform プロジェクト → **プロジェクトを変更**で、
+   `gws` の OAuth クライアントと同じ標準 GCP プロジェクトに紐付ける（そのプロジェクトで Apps Script API を有効化）
+2. このリポジトリの変更が `main` にデプロイ済みであること（`executionApi` が manifest に入る）
+3. GAS エディタ → デプロイ → 新しいデプロイ → 種類「API 実行可能」、アクセスできるユーザー「自分のみ」で 1 回デプロイ
+   （`devMode: true` で最新のコードを実行するので、以後はデプロイし直さなくてよい）
+
+```bash
+cp .env.local.example .env.local   # 値を入れる。.env.local は git に入らない
+npm run set-props -- --dry-run     # 送るキー名だけ確認
+GAS_SCRIPT_ID=<SCRIPT_ID> npm run set-props
+```
+
+- 送れるのは `GRAPH_TENANT_ID` / `GRAPH_CLIENT_ID` / `GRAPH_CLIENT_SECRET` だけです。他のキーは GAS 側でも拒否します
+- 値は画面に出しませんが、`gws` の引数として一瞬プロセス一覧に載ります。共有マシンでは B を使ってください
+
+**B. 手で入れる**
+
+GAS エディタ → プロジェクトの設定 → スクリプト プロパティに、上の 3 つを追加します。
+
+### 3. 再承認と同意
+
+1. この変更をデプロイすると、権限（外部への接続）が増えるため **GAS エディタで任意の関数を 1 回実行して再承認**します。
+   しないと既存のトリガー（同期）が止まります。GCP プロジェクトを変えたときも同じです
+2. `graphShowAuthUrl()` を実行し、ログの URL を開いて**会社アカウント**で同意する
+3. `graphProbe()` を実行し、ログに「カレンダー N 件」「今後 7 日の予定 N 件」が出れば成功
+
+- 同意画面で「管理者の承認が必要」と出た場合は、テナントがユーザー同意を許可していません。この方式は使えないので Power Automate 方式に切り替えます
+- やり直すときは `graphReset()` でトークンを消します
+- OAuth2 ライブラリは manifest でバージョン 43（v1.43.0）を指定しています
 
 ## ライセンス
 
