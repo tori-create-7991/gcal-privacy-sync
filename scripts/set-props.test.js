@@ -48,6 +48,30 @@ test('readRunResult returns key names or throws on errors', function() {
   assert.throws(function() { setProps.readRunResult('{}'); });
 });
 
+test('runGws never puts secret values into its error message', function() {
+  var secret = 's3cr3t-value';
+  var args = setProps.buildRunArgs('id', { GRAPH_CLIENT_SECRET: secret });
+  var failingExec = function(cmd, argv) {
+    var e = new Error('Command failed: ' + cmd + ' ' + argv.join(' '));
+    e.status = 2;
+    e.stderr = 'bad request ' + secret;
+    e.stdout = '{"error":{"message":"echo ' + secret + '"}}';
+    throw e;
+  };
+  assert.throws(function() { setProps.runGws(args, [secret], failingExec); }, function(err) {
+    assert.strictEqual(err.message.indexOf(secret), -1);
+    assert.match(err.message, /exit 2/);
+    assert.match(err.message, /bad request \*\*\*/);
+    return true;
+  });
+  assert.strictEqual(setProps.runGws(args, [secret], function() { return 'ok'; }), 'ok');
+});
+
+test('redact hides every occurrence and ignores empty secrets', function() {
+  assert.strictEqual(setProps.redact('a x b x', ['x', '']), 'a *** b ***');
+  assert.strictEqual(setProps.redact(undefined, ['x']), '');
+});
+
 test('parseArgs reads options and rejects unknown ones', function() {
   var opts = setProps.parseArgs(['--dry-run', '--env', 'x.env', '--script-id', 'id']);
   assert.strictEqual(opts.dryRun, true);

@@ -87,6 +87,31 @@ function readRunResult(stdout) {
   return result.keys;
 }
 
+/** text の中の秘密の値を伏せる */
+function redact(text, secrets) {
+  return secrets.reduce(function(out, secret) {
+    return secret ? out.split(secret).join('***') : out;
+  }, String(text || ''));
+}
+
+/**
+ * gws を実行して stdout を返す。
+ * 失敗時の Error.message には引数（＝秘密の値）が入るので使わず、
+ * 終了コードと、値を伏せた stderr だけでエラーを作り直す。
+ */
+function runGws(args, secrets, exec) {
+  exec = exec || childProcess.execFileSync;
+  try {
+    return exec('gws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    var stdout = redact(e.stdout, secrets).trim();
+    var stderr = redact(e.stderr, secrets).trim();
+    throw new Error('gws failed (exit ' + (e.status == null ? '?' : e.status) + ')' +
+      (stderr ? ': ' + stderr.slice(0, 1000) : '') +
+      (stdout ? ' / ' + stdout.slice(0, 1000) : ''));
+  }
+}
+
 function parseArgs(argv) {
   var opts = { env: path.join(ROOT, '.env.local'), scriptId: null, dryRun: false };
   for (var i = 0; i < argv.length; i++) {
@@ -118,8 +143,14 @@ function main() {
     return;
   }
   var args = buildRunArgs(resolveScriptId(opts), props);
-  var stdout = childProcess.execFileSync('gws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-  console.log('set: ' + readRunResult(stdout).join(', '));
+  var secrets = Object.keys(props).map(function(key) { return props[key]; });
+  var keys;
+  try {
+    keys = readRunResult(runGws(args, secrets));
+  } catch (e) {
+    throw new Error(redact(e.message, secrets));
+  }
+  console.log('set: ' + keys.join(', '));
 }
 
 if (require.main === module) {
@@ -132,4 +163,5 @@ if (require.main === module) {
 }
 
 module.exports = { loadAllowedKeys: loadAllowedKeys, parseEnv: parseEnv, pickAllowed: pickAllowed,
-  buildRunArgs: buildRunArgs, readRunResult: readRunResult, parseArgs: parseArgs };
+  buildRunArgs: buildRunArgs, readRunResult: readRunResult, parseArgs: parseArgs,
+  redact: redact, runGws: runGws };
