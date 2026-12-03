@@ -9,7 +9,8 @@
     "open": "clasp open",
     "login": "clasp login",
     "build:flow": "node scripts/build-flow-package.js",
-    "test": "node --test scripts/*.test.js"
+    "test": "node --test scripts/*.test.js",
+    "set-props": "node scripts/set-props.js"
   },
   "devDependencies": {
     "@google/clasp": "^2.4.2"
