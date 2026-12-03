@@ -1,12 +1,15 @@
 /**
  * Power Automate のインポート用パッケージ (.zip) を生成する
  *
- * power-automate/flow-definition.json のプレースホルダにコピー元・コピー先を埋め、
+ * power-automate/ のフロー定義のプレースホルダにコピー元・コピー先を埋め、
  * 「Import Package (Legacy)」で読める形式の zip を dist/ に出力する。
  *
+ *   # Google → Outlook(既定)
  *   node scripts/build-flow-package.js --source "<GoogleカレンダーID>" [--target "Calendar"] [--out path.zip]
+ *   # Outlook → Google
+ *   node scripts/build-flow-package.js --flow outlook-to-google --target "<GoogleカレンダーID>" [--source "Calendar"] [--out path.zip]
  *
- * --source は Google カレンダーの ID(設定画面の「カレンダーID」)。Outlook 側(--target)は名前で実行時に解決する。
+ * Google 側は カレンダーの ID(設定画面の「カレンダーID」)、Outlook 側は予定表の名前で指定する(実行時に名前で解決する)。
  * 注意: テナントID・カレンダーID等の環境固有の値をテンプレートに書かないこと(公開リポのため)。
  * 値は生成した zip にだけ入る。
  */
@@ -14,9 +17,33 @@ var fs = require('fs');
 var path = require('path');
 var zlib = require('zlib');
 
-var TEMPLATE_PATH = path.join(__dirname, '..', 'power-automate', 'flow-definition.json');
-var DEFAULT_OUT = path.join(__dirname, '..', 'dist', 'google-to-outlook-sync.zip');
-var DEFAULT_TARGET = 'Calendar';
+var PA_DIR = path.join(__dirname, '..', 'power-automate');
+var DIST_DIR = path.join(__dirname, '..', 'dist');
+var DEFAULT_OUTLOOK_CALENDAR = 'Calendar';
+var DEFAULT_FLOW = 'google-to-outlook';
+
+/**
+ * フローごとの設定。google は Google カレンダーID を受ける側、outlook は Outlook 予定表の名前を受ける側
+ */
+var FLOWS = {
+  'google-to-outlook': {
+    template: path.join(PA_DIR, 'flow-definition.json'),
+    out: path.join(DIST_DIR, 'google-to-outlook-sync.zip'),
+    description: 'Copy events from a Google calendar to the Outlook default calendar',
+    google: 'source',
+    outlook: 'target',
+    placeholders: { google: '__SOURCE_CALENDAR_ID__', outlook: '__TARGET_CALENDAR_NAME__' },
+  },
+  'outlook-to-google': {
+    template: path.join(PA_DIR, 'outlook-to-google-flow.json'),
+    out: path.join(DIST_DIR, 'outlook-to-google-sync.zip'),
+    description: 'Copy events from the Outlook default calendar to a dedicated Google calendar',
+    google: 'target',
+    outlook: 'source',
+    placeholders: { google: '__TARGET_CALENDAR_ID__', outlook: '__SOURCE_CALENDAR_NAME__' },
+  },
+};
+var TEMPLATE_PATH = FLOWS[DEFAULT_FLOW].template;
 
 // パッケージ内でリソース同士を参照するためのダミーID。値に意味はなく、固定でよい
 var FLOW_RESOURCE_ID = '00000000-0000-0000-0000-000000000001';
@@ -137,23 +164,34 @@ function isGoogleCalendarId(id) {
   return /^[^@\s'"]+@[^@\s'"]+$/.test(id);
 }
 
+/** フロー名から設定を返す。不明な名前はエラー */
+function getFlow(name) {
+  var flow = FLOWS[name || DEFAULT_FLOW];
+  if (!flow) throw new Error('--flow には ' + Object.keys(FLOWS).join(' / ') + ' のいずれかを指定してください: ' + name);
+  return flow;
+}
+
 /**
- * @param {{source: string, target?: string}} options
+ * @param {{flow?: string, source?: string, target?: string}} options
  * @returns {{name: string, data: string}[]} zip に入れるファイル一覧
  */
 function buildPackageEntries(options) {
-  if (!options || !options.source) {
-    throw new Error('--source <GoogleカレンダーID> を指定してください');
+  options = options || {};
+  var flow = getFlow(options.flow);
+  var googleFlag = '--' + flow.google;
+  var googleId = options[flow.google];
+  if (!googleId) {
+    throw new Error(googleFlag + ' <GoogleカレンダーID> を指定してください');
   }
-  if (!isGoogleCalendarId(options.source)) {
-    throw new Error('--source には Google カレンダーの ID を指定してください(例: xxx@group.calendar.google.com): ' + options.source);
+  if (!isGoogleCalendarId(googleId)) {
+    throw new Error(googleFlag + ' には Google カレンダーの ID を指定してください(例: xxx@group.calendar.google.com): ' + googleId);
   }
-  var target = options.target || DEFAULT_TARGET;
-  var template = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8'));
-  var definition = replacePlaceholders(template, {
-    __SOURCE_CALENDAR_ID__: options.source,
-    __TARGET_CALENDAR_NAME__: escapeExpressionString(target),
-  });
+  var outlookName = options[flow.outlook] || DEFAULT_OUTLOOK_CALENDAR;
+  var values = {};
+  values[flow.placeholders.google] = googleId;
+  values[flow.placeholders.outlook] = escapeExpressionString(outlookName);
+  var template = JSON.parse(fs.readFileSync(flow.template, 'utf8'));
+  var definition = replacePlaceholders(template, values);
 
   var resources = {};
   resources[FLOW_RESOURCE_ID] = {
@@ -197,7 +235,7 @@ function buildPackageEntries(options) {
     schema: '1.0',
     details: {
       displayName: definition.properties.displayName,
-      description: 'Copy events from a Google calendar to the Outlook default calendar',
+      description: flow.description,
       createdTime: '2026-01-01T00:00:00Z',
       packageTelemetryId: FLOW_RESOURCE_ID,
       creator: 'N/A',
@@ -222,7 +260,7 @@ function buildPackageEntries(options) {
 function parseArgs(argv) {
   var options = {};
   for (var i = 0; i < argv.length; i++) {
-    var m = /^--(source|target|out)$/.exec(argv[i]);
+    var m = /^--(flow|source|target|out)$/.exec(argv[i]);
     if (!m) throw new Error('不明な引数: ' + argv[i]);
     if (argv[i + 1] == null) throw new Error(argv[i] + ' に値がありません');
     options[m[1]] = argv[++i];
@@ -239,9 +277,10 @@ function main() {
   } catch (e) {
     console.error(e.message);
     console.error('使い方: node scripts/build-flow-package.js --source "<GoogleカレンダーID>" [--target "Calendar"] [--out path.zip]');
+    console.error('      node scripts/build-flow-package.js --flow outlook-to-google --target "<GoogleカレンダーID>" [--source "Calendar"] [--out path.zip]');
     process.exit(1);
   }
-  var out = options.out || DEFAULT_OUT;
+  var out = options.out || getFlow(options.flow).out;
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, zip);
   console.log('生成しました: ' + out);
@@ -253,5 +292,6 @@ module.exports = {
   buildZip: buildZip,
   buildPackageEntries: buildPackageEntries,
   parseArgs: parseArgs,
+  FLOWS: FLOWS,
   TEMPLATE_PATH: TEMPLATE_PATH,
 };

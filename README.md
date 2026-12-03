@@ -31,7 +31,8 @@
 │   ├── build-flow-package.js # Power Automate インポート用 zip を生成
 │   └── set-props.js          # .env.local をスクリプトプロパティに送る
 ├── power-automate/
-│   └── flow-definition.json  # Outlook 側コピーフローの定義（任意）
+│   ├── flow-definition.json         # Google → Outlook コピーフローの定義（任意）
+│   └── outlook-to-google-flow.json  # Outlook → Google コピーフローの定義（任意）
 ├── .github/workflows/deploy.yml
 ├── package.json
 ├── LICENSE
@@ -374,6 +375,37 @@ Outlook側の予定表はIDではなく名前で実行時に探すため、イ�
 - 終日予定は対象外です（GASの既定 `COPY_ALL_DAY_EVENTS: false` ではコピー元に入りません）
 - 指定した名前のOutlook予定表が見つからない場合、フローは何も削除せずに失敗します。実行履歴でエラーを確認してください
 - フローをやめるときは、フローをオフにしたあと、Outlookでカテゴリ `GcalSync` の予定を絞り込んで削除してください
+
+### Outlook の予定を Google に入れる（Power Automate）
+
+Outlook の予定表を ICS で Google に取り込むと、Google 側の更新が遅く、反映に数時間〜1日かかります。
+逆向きのフロー `Outlook to Google Sync` を使うと、Outlook の既定の予定表を Power Automate で読み、Google の専用カレンダーへ最大15分の遅れでコピーできます（管理者の承認・アプリ登録・Premium ライセンスは不要）。
+
+- 15分ごとに、今から60日先までを差分同期します（件名・開始・終了が同じものはそのまま、増えた分を作成、消えた分を削除）
+- 件名はそのままコピーします。空き時間（free）の予定と終日予定もコピーします
+- カテゴリ `GcalSync` の予定（Google → Outlook フローが作ったコピー）はコピーしません。往復でループしません
+- コピーした予定の説明欄には `[OutlookSync]` が入ります。フローが削除するのはこの目印がある予定だけです
+- Google Calendar コネクタは予定あり/空きを指定できないため、Google 側ではすべて「予定あり」になります。空き扱いにしたい場合は、GAS のコピー先の `showAsBusy` や `FREE_IF_LONGER_THAN_HOURS` で調整してください
+
+#### 手順
+
+1. Google でコピー先の**専用カレンダー**を新規作成し（例: `Outlook Copy`）、カレンダー ID を調べる
+2. インポート用の zip を生成する。`--source` は Outlook の既定の予定表の名前（省略時は `Calendar`。日本語環境では `予定表`）
+
+   ```bash
+   npm run build:flow -- --flow outlook-to-google --target "xxxx@group.calendar.google.com" --source "Calendar"
+   ```
+
+   `dist/outlook-to-google-sync.zip` が出力されます。
+3. Power Automate →「マイ フロー」→「インポート」→「パッケージのインポート (レガシ)」で zip をアップロードし、2つの接続（Office 365 Outlook: 会社のアカウント、Google Calendar: 専用カレンダーを持つアカウント）を選んでインポートする
+4. フロー `Outlook to Google Sync` を開き、「Create an event」アクションの件名・開始・終了・終日・説明が埋まっていることを確認する（空欄になっていたら、`Create_new` の値を入れ直して保存する）
+5. フローをオンにして「テスト」で手動実行し、専用カレンダーに予定が入ることを確認する。もう一度実行して、作成・削除が 0 件なら正常（終日予定が毎回作り直される場合は報告してください）
+6. GAS の `SYNC_PAIRS_JSON` で、ICS 取り込みカレンダーをコピー元にしていたペアの `sourceCalendarId` を専用カレンダーの ID に差し替える。動作を確認したら、Google 側の ICS 取り込みカレンダーは削除してよい
+
+#### 注意
+
+- Outlook 側は1回に最大256件、Google 側は一覧の1ページ目までしか読めません。60日分がそれを超えると取りこぼします
+- フローをやめるときは、フローをオフにしたあと、専用カレンダーごと削除してください
 
 ### 戻ってきたコピーを無視する（`excludeTitles`）
 
