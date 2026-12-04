@@ -1,0 +1,504 @@
+{
+  "name": "00000000-0000-0000-0000-000000000001",
+  "id": "/providers/Microsoft.Flow/flows/00000000-0000-0000-0000-000000000001",
+  "type": "Microsoft.Flow/flows",
+  "properties": {
+    "apiId": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+    "displayName": "Google Outlook Calendar Sync",
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        }
+      },
+      "triggers": {
+        "Recurrence": {
+          "recurrence": {
+            "frequency": "Minute",
+            "interval": 15
+          },
+          "runtimeConfiguration": {
+            "concurrency": {
+              "runs": 1
+            }
+          },
+          "type": "Recurrence"
+        }
+      },
+      "actions": {
+        "Window_start": {
+          "runAfter": {},
+          "type": "Compose",
+          "inputs": "@formatDateTime(utcNow(), 'yyyy-MM-ddTHH:mm:ss.fffZ')"
+        },
+        "Window_end": {
+          "runAfter": {
+            "Window_start": [
+              "Succeeded"
+            ]
+          },
+          "type": "Compose",
+          "inputs": "@formatDateTime(addDays(outputs('Window_start'), 60), 'yyyy-MM-ddTHH:mm:ss.fffZ')"
+        },
+        "Get_calendars": {
+          "runAfter": {
+            "Window_end": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+              "connectionName": "shared_office365",
+              "operationId": "CalendarGetTables_V2"
+            },
+            "parameters": {},
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "Outlook_calendar": {
+          "runAfter": {
+            "Get_calendars": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@outputs('Get_calendars')?['body/value']",
+            "where": "@equals(item()?['name'], '__OUTLOOK_CALENDAR_NAME__')"
+          }
+        },
+        "G2O_Get_source_events": {
+          "runAfter": {
+            "Outlook_calendar": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_googlecalendar",
+              "connectionName": "shared_googlecalendar",
+              "operationId": "ListEvents"
+            },
+            "parameters": {
+              "calendarId": "__GOOGLE_SOURCE_ID__",
+              "timeMin": "@outputs('Window_start')",
+              "timeMax": "@outputs('Window_end')"
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "G2O_Active_source_events": {
+          "runAfter": {
+            "G2O_Get_source_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('G2O_Get_source_events')['items']",
+            "where": "@and(not(equals(item()?['status'], 'cancelled')), not(empty(item()?['start'])), not(empty(item()?['end'])), not(contains(coalesce(item()?['description'], ''), '[OutlookSync]')))"
+          }
+        },
+        "G2O_Source_events": {
+          "runAfter": {
+            "G2O_Active_source_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@body('G2O_Active_source_events')",
+            "select": {
+              "subject": "@coalesce(item()?['summary'], '')",
+              "start": "@formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm:ss')",
+              "end": "@formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm:ss')",
+              "showAs": "@if(greater(sub(ticks(item()?['end']), ticks(item()?['start'])), 864000000000), 'free', 'busy')"
+            }
+          }
+        },
+        "G2O_Get_target_events": {
+          "runAfter": {
+            "G2O_Source_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+              "connectionName": "shared_office365",
+              "operationId": "GetEventsCalendarViewV3"
+            },
+            "parameters": {
+              "calendarId": "@first(body('Outlook_calendar'))?['id']",
+              "startDateTimeUtc": "@outputs('Window_start')",
+              "endDateTimeUtc": "@outputs('Window_end')",
+              "$top": 999
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "G2O_Managed_events": {
+          "runAfter": {
+            "G2O_Get_target_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@outputs('G2O_Get_target_events')?['body/value']",
+            "where": "@contains(coalesce(item()?['categories'], json('[]')), 'GcalSync')"
+          }
+        },
+        "G2O_Source_keys": {
+          "runAfter": {
+            "G2O_Managed_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@body('G2O_Source_events')",
+            "select": "@concat(coalesce(item()?['subject'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'), '|', coalesce(item()?['showAs'], 'busy'))"
+          }
+        },
+        "G2O_Managed_keys": {
+          "runAfter": {
+            "G2O_Source_keys": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@body('G2O_Managed_events')",
+            "select": "@concat(coalesce(item()?['subject'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'), '|', coalesce(item()?['showAs'], 'busy'))"
+          }
+        },
+        "G2O_To_delete": {
+          "runAfter": {
+            "G2O_Managed_keys": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('G2O_Managed_events')",
+            "where": "@not(contains(body('G2O_Source_keys'), concat(coalesce(item()?['subject'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'), '|', coalesce(item()?['showAs'], 'busy'))))"
+          }
+        },
+        "G2O_To_create": {
+          "runAfter": {
+            "G2O_To_delete": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('G2O_Source_events')",
+            "where": "@not(contains(body('G2O_Managed_keys'), concat(coalesce(item()?['subject'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'), '|', coalesce(item()?['showAs'], 'busy'))))"
+          }
+        },
+        "G2O_Delete_stale": {
+          "runAfter": {
+            "G2O_To_create": [
+              "Succeeded"
+            ]
+          },
+          "type": "Foreach",
+          "foreach": "@body('G2O_To_delete')",
+          "runtimeConfiguration": {
+            "concurrency": {
+              "repetitions": 1
+            }
+          },
+          "actions": {
+            "G2O_Delete_event": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                  "connectionName": "shared_office365",
+                  "operationId": "CalendarDeleteItem_V2"
+                },
+                "parameters": {
+                  "calendar": "@first(body('Outlook_calendar'))?['id']",
+                  "event": "@items('G2O_Delete_stale')?['id']"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        },
+        "G2O_Create_new": {
+          "runAfter": {
+            "G2O_Delete_stale": [
+              "Succeeded"
+            ]
+          },
+          "type": "Foreach",
+          "foreach": "@body('G2O_To_create')",
+          "runtimeConfiguration": {
+            "concurrency": {
+              "repetitions": 1
+            }
+          },
+          "actions": {
+            "G2O_Create_event": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                  "connectionName": "shared_office365",
+                  "operationId": "V4CalendarPostItem"
+                },
+                "parameters": {
+                  "table": "@first(body('Outlook_calendar'))?['id']",
+                  "item/subject": "@coalesce(items('G2O_Create_new')?['subject'], '')",
+                  "item/start": "@items('G2O_Create_new')?['start']",
+                  "item/end": "@items('G2O_Create_new')?['end']",
+                  "item/timeZone": "(UTC) Coordinated Universal Time",
+                  "item/categories": [
+                    "GcalSync"
+                  ],
+                  "item/isReminderOn": false,
+                  "item/showAs": "@coalesce(items('G2O_Create_new')?['showAs'], 'busy')"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        },
+        "O2G_Get_source_events": {
+          "runAfter": {
+            "Outlook_calendar": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+              "connectionName": "shared_office365",
+              "operationId": "GetEventsCalendarViewV3"
+            },
+            "parameters": {
+              "calendarId": "@first(body('Outlook_calendar'))?['id']",
+              "startDateTimeUtc": "@outputs('Window_start')",
+              "endDateTimeUtc": "@outputs('Window_end')",
+              "$top": 256
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "O2G_Own_source_events": {
+          "runAfter": {
+            "O2G_Get_source_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@outputs('O2G_Get_source_events')['body']['value']",
+            "where": "@not(contains(coalesce(item()?['categories'], json('[]')), 'GcalSync'))"
+          }
+        },
+        "O2G_Source_events": {
+          "runAfter": {
+            "O2G_Own_source_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@body('O2G_Own_source_events')",
+            "select": {
+              "subject": "@coalesce(item()?['subject'], '')",
+              "start": "@if(equals(item()?['isAllDay'], true), formatDateTime(item()?['start'], 'yyyy-MM-dd'), formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm:ssZ'))",
+              "end": "@if(equals(item()?['isAllDay'], true), formatDateTime(item()?['end'], 'yyyy-MM-dd'), formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm:ssZ'))",
+              "isAllDay": "@equals(item()?['isAllDay'], true)"
+            }
+          }
+        },
+        "O2G_Get_target_events": {
+          "runAfter": {
+            "O2G_Source_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_googlecalendar",
+              "connectionName": "shared_googlecalendar",
+              "operationId": "ListEvents"
+            },
+            "parameters": {
+              "calendarId": "__GOOGLE_TARGET_ID__",
+              "timeMin": "@outputs('Window_start')",
+              "timeMax": "@outputs('Window_end')"
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "O2G_Target_events": {
+          "runAfter": {
+            "O2G_Get_target_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('O2G_Get_target_events')['items']",
+            "where": "@and(not(equals(item()?['status'], 'cancelled')), not(empty(item()?['start'])), not(empty(item()?['end'])), contains(coalesce(item()?['description'], ''), '[OutlookSync]'))"
+          }
+        },
+        "O2G_Source_keys": {
+          "runAfter": {
+            "O2G_Target_events": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@body('O2G_Source_events')",
+            "select": "@concat(coalesce(item()?['subject'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'))"
+          }
+        },
+        "O2G_Target_keys": {
+          "runAfter": {
+            "O2G_Source_keys": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@body('O2G_Target_events')",
+            "select": "@concat(coalesce(item()?['summary'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'))"
+          }
+        },
+        "O2G_To_delete": {
+          "runAfter": {
+            "O2G_Target_keys": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('O2G_Target_events')",
+            "where": "@not(contains(body('O2G_Source_keys'), concat(coalesce(item()?['summary'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'))))"
+          }
+        },
+        "O2G_To_create": {
+          "runAfter": {
+            "O2G_To_delete": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('O2G_Source_events')",
+            "where": "@not(contains(body('O2G_Target_keys'), concat(coalesce(item()?['subject'], ''), '|', formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm'), '|', formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm'))))"
+          }
+        },
+        "O2G_Delete_stale": {
+          "runAfter": {
+            "O2G_To_create": [
+              "Succeeded"
+            ]
+          },
+          "type": "Foreach",
+          "foreach": "@body('O2G_To_delete')",
+          "runtimeConfiguration": {
+            "concurrency": {
+              "repetitions": 1
+            }
+          },
+          "actions": {
+            "O2G_Delete_event": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_googlecalendar",
+                  "connectionName": "shared_googlecalendar",
+                  "operationId": "DeleteEvent"
+                },
+                "parameters": {
+                  "calendarId": "__GOOGLE_TARGET_ID__",
+                  "eventId": "@items('O2G_Delete_stale')?['id']"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        },
+        "O2G_Create_new": {
+          "runAfter": {
+            "O2G_Delete_stale": [
+              "Succeeded"
+            ]
+          },
+          "type": "Foreach",
+          "foreach": "@body('O2G_To_create')",
+          "runtimeConfiguration": {
+            "concurrency": {
+              "repetitions": 1
+            }
+          },
+          "actions": {
+            "O2G_Create_event": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_googlecalendar",
+                  "connectionName": "shared_googlecalendar",
+                  "operationId": "CreateEvent"
+                },
+                "parameters": {
+                  "calendarId": "__GOOGLE_TARGET_ID__",
+                  "item/summary": "@items('O2G_Create_new')?['subject']",
+                  "item/start": "@items('O2G_Create_new')?['start']",
+                  "item/end": "@items('O2G_Create_new')?['end']",
+                  "item/isAllDay": "@items('O2G_Create_new')?['isAllDay']",
+                  "item/description": "[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        }
+      }
+    },
+    "connectionReferences": {
+      "shared_office365": {
+        "connectionName": "shared-office365-placeholder",
+        "source": "Embedded",
+        "id": "/providers/Microsoft.PowerApps/apis/shared_office365",
+        "tier": "NotSpecified",
+        "apiName": "office365"
+      },
+      "shared_googlecalendar": {
+        "connectionName": "shared-googlecalendar-placeholder",
+        "source": "Embedded",
+        "id": "/providers/Microsoft.PowerApps/apis/shared_googlecalendar",
+        "tier": "NotSpecified",
+        "apiName": "googlecalendar"
+      }
+    },
+    "flowFailureAlertSubscribed": false,
+    "isManaged": false
+  }
+}
