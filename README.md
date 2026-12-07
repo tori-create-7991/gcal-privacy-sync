@@ -31,7 +31,7 @@
 │   ├── build-flow-package.js # Power Automate インポート用 zip を生成
 │   └── set-props.js          # .env.local をスクリプトプロパティに送る
 ├── power-automate/
-│   └── flow-definition.json  # Outlook 側コピーフローの定義（任意）
+│   └── calendar-sync-flow.json # Google ⇄ Outlook 相互コピーフローの定義（任意）
 ├── .github/workflows/deploy.yml
 ├── package.json
 ├── LICENSE
@@ -339,42 +339,58 @@ function getSyncPairsRaw() {
 
 これでOutlook側にはタイトル・詳細を伏せた「予定あり」だけが数十分単位のラグで反映される。双方向・即時反映が必要な場合は OneCal / Reclaim.ai 等のサードパーティ同期サービスを検討してください。
 
-### 社内の空き時間表示に出す（Power Automate）
+### Google と Outlook を相互に同期する（Power Automate）
 
-Outlookで購読したカレンダーは「別の予定表」として扱われ、同僚のスケジュールアシスタント（空き時間表示）には出ません。さらに購読の更新はMicrosoft側の都合で数時間〜1日遅れます。
-社内に「予定あり」をすぐ見せたい場合は、GoogleカレンダーをPower Automateで直接読み、Outlookの既定の予定表へコピーするフローを使います（購読は不要です）。
+Outlookで購読したカレンダーは「別の予定表」として扱われ、同僚のスケジュールアシスタント（空き時間表示）には出ません。逆に Outlook の予定表を ICS で Google に取り込むと、反映に数時間〜1日かかります。
+フロー `Google Outlook Calendar Sync` を使うと、1本のフローで次の2方向を最大15分の遅れで同期できます（購読・ICS 取り込みは不要。管理者の承認・アプリ登録・Premium ライセンスも不要）。
 
-- 使うのは標準の Google Calendar コネクタと Office 365 Outlook コネクタです（Premiumライセンス・アプリ登録は不要）。組織のデータ損失防止（DLP）ポリシーで両者の併用が禁止されていると使えません
-- 15分ごとに、今から60日先までの予定を差分同期します（件名・開始・終了・予定あり/空きが同じものはそのまま、増えた分を作成、消えた分を削除）
-- Google Calendar コネクタは予定あり/空きを返さないため、フロー側で「24時間を超える予定は空き」と判定します（GAS の `FREE_IF_LONGER_THAN_HOURS` 既定値と同じ）
-- コピーした予定にはカテゴリ `GcalSync` が付きます。フローが削除するのはこのカテゴリが付いた予定だけで、手入力の予定には触れません（自分の予定に `GcalSync` を手で付けると削除対象になるので付けないでください）
-- 件名はコピー元のものをそのまま使います。伏せたい場合は、上の「中継カレンダー」手順2で `destinations` に指定する `eventTitle` で匿名化してください
+| 向き | 読む | 書く | コピーの目印 |
+|---|---|---|---|
+| Google → Outlook | Google のコピー元カレンダー（`--google-source`） | Outlook の既定の予定表 | カテゴリ `GcalSync` |
+| Outlook → Google | Outlook の既定の予定表 | Google の専用カレンダー（`--google-target`） | 説明欄の `[OutlookSync]` |
+
+- 使うのは標準の Google Calendar コネクタと Office 365 Outlook コネクタです。組織のデータ損失防止（DLP）ポリシーで両者の併用が禁止されていると使えません
+- 15分ごとに、今から60日先までの予定を差分同期します（件名・開始・終了などが同じものはそのまま、増えた分を作成、消えた分を削除）
+- 2方向は並列に動きます。片方が失敗してももう片方は最後まで実行され、実行履歴は「失敗」になります
+- フローが削除するのは、上の表の目印が付いた予定だけです。手入力の予定には触れません（自分の予定に `GcalSync` や `[OutlookSync]` を手で付けると削除対象になるので付けないでください）
+- 往復のループを防ぐため、Outlook → Google は `GcalSync` の予定を、Google → Outlook は `[OutlookSync]` の予定を読み飛ばします。`--google-source` と `--google-target` に同じカレンダーを指定すると zip を作りません
+- Google → Outlook
+  - Google Calendar コネクタは予定あり/空きを返さないため、「24時間を超える予定は空き」と判定します（GAS の `FREE_IF_LONGER_THAN_HOURS` 既定値と同じ）
+  - 件名はコピー元のものをそのまま使います。伏せたい場合は、上の「中継カレンダー」手順2で `destinations` に指定する `eventTitle` で匿名化してください
+- Outlook → Google
+  - 件名はそのままコピーします。空き時間（free）の予定と終日予定もコピーします
+  - 他の人から招待された会議も、既定の予定表に入っていればコピーします（未回答・仮承諾を含む）。辞退して予定表から消えた会議はコピーしません
+  - Google Calendar コネクタは予定あり/空きを指定できないため、Google 側ではすべて「予定あり」になります。空き扱いにしたい場合は、GAS のコピー先の `showAsBusy` や `FREE_IF_LONGER_THAN_HOURS` で調整してください
 
 #### 手順
 
-1. コピー元にするGoogleカレンダーの **カレンダーID** を調べる（Googleカレンダーの設定 → 対象カレンダー →「カレンダーの統合」→「カレンダー ID」。例: `xxxx@group.calendar.google.com`）
-2. インポート用のzipを生成する。`--target` には既定の予定表のOutlook上の名前を指定する（省略時は `Calendar`。日本語環境では `予定表`）
+1. Google → Outlook のコピー元にする Google カレンダーの **カレンダーID** を調べる（Googleカレンダーの設定 → 対象カレンダー →「カレンダーの統合」→「カレンダー ID」。例: `xxxx@group.calendar.google.com`）
+2. Outlook → Google のコピー先にする**専用カレンダー**を Google で新規作成し（例: `Outlook Copy`）、同じようにカレンダー ID を調べる
+3. インポート用の zip を生成する。`--outlook` は既定の予定表の名前（省略時は `Calendar`）。Outlook の画面が日本語で「予定表」と表示されていても、コネクタが返す名前は `Calendar` なので、通常は省略してよい
 
    ```bash
-   npm run build:flow -- --source "xxxx@group.calendar.google.com" --target "Calendar"
+   npm run build:flow -- --google-source "xxxx@group.calendar.google.com" --google-target "yyyy@group.calendar.google.com" --outlook "Calendar"
    ```
 
-   `dist/google-to-outlook-sync.zip` が出力されます（カレンダーIDはこのzipにだけ入り、リポには入りません）。
-3. [Power Automate](https://make.powerautomate.com) →「マイ フロー」→「インポート」→「パッケージのインポート (レガシ)」で zip をアップロードする
-4. 「関連リソース」の2つの接続で「インポート時に選択」を開き、それぞれ自分の接続を選ぶ（無ければ新規作成）→「インポート」
+   `dist/calendar-sync.zip` が出力されます（カレンダーIDはこのzipにだけ入り、リポには入りません）。
+4. 以前の片方向フロー `Google to Outlook Sync` をインポート済みなら、オフにして削除する（Outlook にある `GcalSync` の予定は残してよい。新しいフローが同じものとして引き継ぎます）
+5. [Power Automate](https://make.powerautomate.com) →「マイ フロー」→「インポート」→「パッケージのインポート (レガシ)」で zip をアップロードする
+6. 「関連リソース」の2つの接続で「インポート時に選択」を開き、それぞれ自分の接続を選ぶ（無ければ新規作成）→「インポート」
    - Office 365 Outlook: 会社のアカウント
-   - Google Calendar: コピー元カレンダーを持つGoogleアカウント
-5. インポートされたフロー `Google to Outlook Sync` を開いてオンにし、「テスト」で手動実行して既定の予定表に予定が入ることを確認する。もう一度実行して、作成・削除が0件になれば正常です
+   - Google Calendar: 2つの Google カレンダーを持つ Google アカウント
+7. フロー `Google Outlook Calendar Sync` を開き、`O2G_Create_event`（Google の「Create an event」）の件名・開始・終了・終日・説明（`[OutlookSync]` で始まる）が埋まっていることを確認する。空欄やインポート時の `WorkflowOperationParametersExtraParameter` エラーが出る場合は、古いリポジトリで zip を作っています。最新にして zip を作り直してください
+8. フローをオンにして「テスト」で手動実行し、Outlook の既定の予定表と Google の専用カレンダーに予定が入ることを確認する。もう一度実行して、作成・削除が両方向とも 0 件なら正常（終日予定が毎回作り直される場合は報告してください）
+9. GAS の `SYNC_PAIRS_JSON` で、ICS 取り込みカレンダーをコピー元にしていたペアの `sourceCalendarId` を専用カレンダーの ID に差し替える。動作を確認したら、Google 側の ICS 取り込みカレンダーと Outlook 側の購読は削除してよい
 
 Outlook側の予定表はIDではなく名前で実行時に探すため、インポート後にフローを編集する必要はありません。名前を変えた場合は zip を作り直して再インポートしてください。
 
 #### 注意
 
 - 反映の遅れは最大15分（＋GAS側の同期間隔）です
-- Google Calendar コネクタは一覧の1ページ目（最大250件）しか返しません。60日分の予定がそれを超える場合は取りこぼします
-- 終日予定は対象外です（GASの既定 `COPY_ALL_DAY_EVENTS: false` ではコピー元に入りません）
-- 指定した名前のOutlook予定表が見つからない場合、フローは何も削除せずに失敗します。実行履歴でエラーを確認してください
-- フローをやめるときは、フローをオフにしたあと、Outlookでカテゴリ `GcalSync` の予定を絞り込んで削除してください
+- Outlook 側は1回に最大256件（Google → Outlook の書き込み先は999件）、Google 側は一覧の1ページ目（最大250件）までしか読めません。60日分がそれを超えると取りこぼします
+- 指定した名前のOutlook予定表が見つからない場合、フローは何も削除せずに失敗します（実行履歴に `Parameter 'calendarId' cannot be null or empty.` と出ます）。`--outlook` を見直して zip を作り直してください
+- `--google-source` に、Outlook の予定を取り込んだカレンダー（ICS 取り込みや、それをコピー元にした中継カレンダー）を含めないでください。Outlook → Google の専用カレンダーと同じ予定が別経路で Outlook に戻り、重複します
+- フローをやめるときは、フローをオフにしたあと、Outlookでカテゴリ `GcalSync` の予定を絞り込んで削除し、Google の専用カレンダーを削除してください
 
 ### 戻ってきたコピーを無視する（`excludeTitles`）
 

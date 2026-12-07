@@ -10,7 +10,11 @@ var pkg = require('./build-flow-package.js');
 
 var SCRIPT = path.join(__dirname, 'build-flow-package.js');
 var FLOW_DIR = 'Microsoft.Flow/flows/00000000-0000-0000-0000-000000000001/';
-var SOURCE_ID = 'example@group.calendar.google.com';
+var SOURCE_ID = 'source@group.calendar.google.com';
+var TARGET_ID = 'target@group.calendar.google.com';
+var OPTS = { googleSource: SOURCE_ID, googleTarget: TARGET_ID };
+var MARKER = '[OutlookSync]';
+var GOOGLE_API = '/providers/Microsoft.PowerApps/apis/shared_googlecalendar';
 
 /** 中央ディレクトリをたどって {name: Buffer} を返す */
 function readZip(buf) {
@@ -52,7 +56,7 @@ function collectActions(actions, into) {
 }
 
 function builtDefinition(options) {
-  var entries = pkg.buildPackageEntries(options);
+  var entries = pkg.buildPackageEntries(Object.assign({}, OPTS, options));
   var entry = entries.filter(function(e) { return e.name === FLOW_DIR + 'definition.json'; })[0];
   return JSON.parse(entry.data);
 }
@@ -69,7 +73,7 @@ test('buildZip round-trips entry names and contents', function() {
 
 test('buildZip output passes an external zip integrity check', { skip: !hasUnzip() }, function() {
   var file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'flowpkg-')), 't.zip');
-  fs.writeFileSync(file, pkg.buildZip(pkg.buildPackageEntries({ source: SOURCE_ID })));
+  fs.writeFileSync(file, pkg.buildZip(pkg.buildPackageEntries(OPTS)));
   childProcess.execFileSync('unzip', ['-tq', file]);
 });
 
@@ -77,10 +81,15 @@ function hasUnzip() {
   return childProcess.spawnSync('unzip', ['-v']).status === 0;
 }
 
-test('template keeps both calendar name placeholders', function() {
+function actionsOf(options) {
+  return builtDefinition(options).properties.definition.actions;
+}
+
+test('template keeps all three placeholders', function() {
   var raw = fs.readFileSync(pkg.TEMPLATE_PATH, 'utf8');
-  assert.ok(raw.includes('__SOURCE_CALENDAR_ID__'));
-  assert.ok(raw.includes('__TARGET_CALENDAR_NAME__'));
+  ['__GOOGLE_SOURCE_ID__', '__GOOGLE_TARGET_ID__', '__OUTLOOK_CALENDAR_NAME__'].forEach(function(p) {
+    assert.ok(raw.includes(p), p);
+  });
 });
 
 test('every runAfter points to an action at the same level', function() {
@@ -106,76 +115,149 @@ test('expressions only reference actions that exist', function() {
   });
 });
 
-test('deletion only targets events tagged with the managed category', function() {
-  var actions = builtDefinition({ source: SOURCE_ID }).properties.definition.actions;
-  assert.match(actions.Managed_events.inputs.where, /categories.*'GcalSync'/);
-  assert.strictEqual(actions.To_delete.inputs.from, "@body('Managed_events')");
-  assert.strictEqual(actions.Delete_stale.foreach, "@body('To_delete')");
-  assert.deepStrictEqual(
-    actions.Create_new.actions.Create_event.inputs.parameters['item/categories'],
-    ['GcalSync']
-  );
+test('both directions branch in parallel from the shared Outlook calendar lookup', function() {
+  var actions = actionsOf();
+  assert.deepStrictEqual(actions.G2O_Get_source_events.runAfter, { Outlook_calendar: ['Succeeded'] });
+  assert.deepStrictEqual(actions.O2G_Get_source_events.runAfter, { Outlook_calendar: ['Succeeded'] });
+  // 各方向のアクションは自分の方向のアクションか共通アクションだけを参照する(片方の失敗が他方を止めない)
+  var shared = ['Window_start', 'Window_end', 'Get_calendars', 'Outlook_calendar'];
+  var all = collectActions(actions, {});
+  Object.keys(all).forEach(function(name) {
+    var prefix = name.slice(0, 4);
+    if (shared.indexOf(name) !== -1) return;
+    assert.ok(prefix === 'G2O_' || prefix === 'O2G_', 'unexpected action ' + name);
+    var refs = JSON.stringify(all[name]).match(/(?:body|outputs|items)\('([^']+)'\)/g) || [];
+    refs.concat(Object.keys(all[name].runAfter).map(function(d) { return "x('" + d + "')"; })).forEach(function(ref) {
+      var dep = /\('([^']+)'\)/.exec(ref)[1];
+      assert.ok(dep.indexOf(prefix) === 0 || shared.indexOf(dep) !== -1, name + ' depends on ' + dep);
+    });
+  });
 });
 
-test('source and managed events are compared with the same key expression', function() {
-  var actions = builtDefinition({ source: SOURCE_ID }).properties.definition.actions;
-  var key = actions.Source_keys.inputs.select.replace(/^@/, '');
-  assert.match(key, /subject.*formatDateTime\(item\(\)\?\['start'\].*formatDateTime\(item\(\)\?\['end'\].*showAs/);
-  assert.strictEqual(actions.Managed_keys.inputs.select, '@' + key);
-  assert.strictEqual(actions.To_delete.inputs.where, "@not(contains(body('Source_keys'), " + key + '))');
-  assert.strictEqual(actions.To_create.inputs.where, "@not(contains(body('Managed_keys'), " + key + '))');
-  assert.strictEqual(actions.To_create.inputs.from, actions.Source_keys.inputs.from);
-});
-
-test('copies keep the source busy/free state', function() {
-  var params = builtDefinition({ source: SOURCE_ID }).properties.definition.actions.Create_new.actions.Create_event.inputs.parameters;
-  assert.strictEqual(params['item/showAs'], "@coalesce(items('Create_new')?['showAs'], 'busy')");
-});
-
-test('scheduled runs do not overlap', function() {
-  var trigger = builtDefinition({ source: SOURCE_ID }).properties.definition.triggers.Recurrence;
+test('scheduled every 15 minutes without overlapping runs', function() {
+  var trigger = builtDefinition().properties.definition.triggers.Recurrence;
+  assert.deepStrictEqual(trigger.recurrence, { frequency: 'Minute', interval: 15 });
   assert.strictEqual(trigger.runtimeConfiguration.concurrency.runs, 1);
 });
 
-test('source must look like a Google calendar id', function() {
-  assert.throws(function() { pkg.buildPackageEntries({ source: 'Busy Block' }); }, /Google カレンダーの ID/);
-  assert.throws(function() { pkg.buildPackageEntries({ source: "x'@group.calendar.google.com" }); }, /Google カレンダーの ID/);
-  assert.doesNotThrow(function() { pkg.buildPackageEntries({ source: 'someone@gmail.com' }); });
+test('all reads use the same window', function() {
+  var actions = actionsOf();
+  [
+    [actions.G2O_Get_source_events, 'timeMin', 'timeMax'],
+    [actions.G2O_Get_target_events, 'startDateTimeUtc', 'endDateTimeUtc'],
+    [actions.O2G_Get_source_events, 'startDateTimeUtc', 'endDateTimeUtc'],
+    [actions.O2G_Get_target_events, 'timeMin', 'timeMax'],
+  ].forEach(function(c) {
+    assert.strictEqual(c[0].inputs.parameters[c[1]], "@outputs('Window_start')");
+    assert.strictEqual(c[0].inputs.parameters[c[2]], "@outputs('Window_end')");
+  });
 });
 
-test('source events are read from Google and normalised before diffing', function() {
-  var actions = builtDefinition({ source: SOURCE_ID }).properties.definition.actions;
-  var get = actions.Get_source_events.inputs;
-  assert.strictEqual(get.host.apiId, '/providers/Microsoft.PowerApps/apis/shared_googlecalendar');
+// ---- Google → Outlook ----
+
+test('G2O: reads the source Google calendar and skips copies made by Outlook to Google', function() {
+  var actions = actionsOf();
+  var get = actions.G2O_Get_source_events.inputs;
+  assert.strictEqual(get.host.apiId, GOOGLE_API);
   assert.strictEqual(get.host.operationId, 'ListEvents');
   assert.strictEqual(get.parameters.calendarId, SOURCE_ID);
-  assert.match(actions.Active_source_events.inputs.where, /cancelled/);
-  assert.match(actions.Active_source_events.inputs.where, /empty\(item\(\)\?\['start'\]\)/);
+  var where = actions.G2O_Active_source_events.inputs.where;
+  assert.match(where, /cancelled/);
+  assert.match(where, /empty\(item\(\)\?\['start'\]\)/);
+  assert.ok(where.includes("not(contains(coalesce(item()?['description'], ''), '" + MARKER + "'))"));
   // items が無い応答を空扱いにしない(コピー済みの一括削除を防ぐ)
-  assert.strictEqual(actions.Active_source_events.inputs.from, "@body('Get_source_events')['items']");
-  var select = actions.Source_events.inputs.select;
+  assert.strictEqual(actions.G2O_Active_source_events.inputs.from, "@body('G2O_Get_source_events')['items']");
+  var select = actions.G2O_Source_events.inputs.select;
   assert.deepStrictEqual(Object.keys(select).sort(), ['end', 'showAs', 'start', 'subject']);
   // 24時間 = 864000000000 ticks を超えたら空き(GAS の FREE_IF_LONGER_THAN_HOURS と同じ判定)
   assert.match(select.showAs, /greater\(.*864000000000\), 'free', 'busy'\)/);
-  assert.strictEqual(actions.Source_keys.inputs.from, "@body('Source_events')");
-  assert.strictEqual(actions.To_create.inputs.from, "@body('Source_events')");
 });
 
-test('source and target are read over the same window', function() {
-  var actions = builtDefinition({ source: SOURCE_ID }).properties.definition.actions;
-  assert.strictEqual(actions.Get_source_events.inputs.parameters.timeMin, "@outputs('Window_start')");
-  assert.strictEqual(actions.Get_source_events.inputs.parameters.timeMax, "@outputs('Window_end')");
-  assert.strictEqual(actions.Get_target_events.inputs.parameters.startDateTimeUtc, "@outputs('Window_start')");
-  assert.strictEqual(actions.Get_target_events.inputs.parameters.endDateTimeUtc, "@outputs('Window_end')");
+test('G2O: deletion only targets events tagged with the managed category', function() {
+  var actions = actionsOf();
+  assert.match(actions.G2O_Managed_events.inputs.where, /categories.*'GcalSync'/);
+  assert.strictEqual(actions.G2O_To_delete.inputs.from, "@body('G2O_Managed_events')");
+  assert.strictEqual(actions.G2O_Delete_stale.foreach, "@body('G2O_To_delete')");
+  assert.strictEqual(actions.G2O_Delete_stale.actions.G2O_Delete_event.inputs.parameters.event, "@items('G2O_Delete_stale')?['id']");
+  var params = actions.G2O_Create_new.actions.G2O_Create_event.inputs.parameters;
+  assert.deepStrictEqual(params['item/categories'], ['GcalSync']);
+  assert.strictEqual(params['item/showAs'], "@coalesce(items('G2O_Create_new')?['showAs'], 'busy')");
+  assert.strictEqual(params.table, "@first(body('Outlook_calendar'))?['id']");
 });
 
-test('flow runs every 15 minutes', function() {
-  var trigger = builtDefinition({ source: SOURCE_ID }).properties.definition.triggers.Recurrence;
-  assert.deepStrictEqual(trigger.recurrence, { frequency: 'Minute', interval: 15 });
+test('G2O: source and managed events are compared with the same key expression', function() {
+  var actions = actionsOf();
+  var key = actions.G2O_Source_keys.inputs.select.replace(/^@/, '');
+  assert.match(key, /subject.*formatDateTime\(item\(\)\?\['start'\].*formatDateTime\(item\(\)\?\['end'\].*showAs/);
+  assert.strictEqual(actions.G2O_Managed_keys.inputs.select, '@' + key);
+  assert.strictEqual(actions.G2O_To_delete.inputs.where, "@not(contains(body('G2O_Source_keys'), " + key + '))');
+  assert.strictEqual(actions.G2O_To_create.inputs.where, "@not(contains(body('G2O_Managed_keys'), " + key + '))');
+  assert.strictEqual(actions.G2O_To_create.inputs.from, "@body('G2O_Source_events')");
 });
+
+// ---- Outlook → Google ----
+
+test('O2G: reads the Outlook calendar and skips copies made by Google to Outlook', function() {
+  var actions = actionsOf();
+  assert.strictEqual(actions.O2G_Get_source_events.inputs.host.operationId, 'GetEventsCalendarViewV3');
+  assert.strictEqual(actions.O2G_Get_source_events.inputs.parameters.calendarId, "@first(body('Outlook_calendar'))?['id']");
+  assert.strictEqual(actions.O2G_Get_source_events.inputs.parameters.$top, 256);
+  // value が無い応答を空扱いにしない(コピー済みの一括削除を防ぐ)
+  assert.strictEqual(actions.O2G_Own_source_events.inputs.from, "@outputs('O2G_Get_source_events')['body']['value']");
+  assert.match(actions.O2G_Own_source_events.inputs.where, /not\(contains\(.*categories.*'GcalSync'\)\)/);
+});
+
+test('O2G: free and all-day events are kept, all-day as dates', function() {
+  var actions = actionsOf();
+  assert.doesNotMatch(actions.O2G_Own_source_events.inputs.where, /showAs|isAllDay/);
+  var select = actions.O2G_Source_events.inputs.select;
+  assert.deepStrictEqual(Object.keys(select).sort(), ['end', 'isAllDay', 'start', 'subject']);
+  assert.match(select.start, /isAllDay.*'yyyy-MM-dd'\).*'yyyy-MM-ddTHH:mm:ssZ'\)/);
+  assert.match(select.end, /isAllDay.*'yyyy-MM-dd'\).*'yyyy-MM-ddTHH:mm:ssZ'\)/);
+});
+
+test('O2G: writes only to the target Google calendar', function() {
+  var all = collectActions(actionsOf(), {});
+  ['O2G_Get_target_events', 'O2G_Delete_event', 'O2G_Create_event'].forEach(function(name) {
+    assert.strictEqual(all[name].inputs.host.apiId, GOOGLE_API, name);
+    assert.strictEqual(all[name].inputs.parameters.calendarId, TARGET_ID, name);
+  });
+  assert.strictEqual(all.O2G_Delete_event.inputs.host.operationId, 'DeleteEvent');
+  assert.strictEqual(all.O2G_Create_event.inputs.host.operationId, 'CreateEvent');
+  // Google に書き込むのは O2G のこの 2 つだけ
+  var writers = Object.keys(all).filter(function(n) {
+    var host = all[n].inputs && all[n].inputs.host;
+    return host && host.apiId === GOOGLE_API && host.operationId !== 'ListEvents';
+  });
+  assert.deepStrictEqual(writers.sort(), ['O2G_Create_event', 'O2G_Delete_event']);
+});
+
+test('O2G: deletion only targets events the flow created', function() {
+  var actions = actionsOf();
+  assert.ok(actions.O2G_Target_events.inputs.where.includes("contains(coalesce(item()?['description'], ''), '" + MARKER + "')"));
+  assert.strictEqual(actions.O2G_Target_events.inputs.from, "@body('O2G_Get_target_events')['items']");
+  assert.strictEqual(actions.O2G_To_delete.inputs.from, "@body('O2G_Target_events')");
+  assert.strictEqual(actions.O2G_Delete_stale.foreach, "@body('O2G_To_delete')");
+  var params = actions.O2G_Create_new.actions.O2G_Create_event.inputs.parameters;
+  assert.ok(params['newEvent/description'].startsWith(MARKER));
+  assert.strictEqual(params['newEvent/summary'], "@items('O2G_Create_new')?['subject']");
+  assert.strictEqual(params['newEvent/isAllDay'], "@items('O2G_Create_new')?['isAllDay']");
+});
+
+test('O2G: source and target are compared with the same key', function() {
+  var actions = actionsOf();
+  var sourceKey = actions.O2G_Source_keys.inputs.select.replace(/^@/, '');
+  var targetKey = actions.O2G_Target_keys.inputs.select.replace(/^@/, '');
+  assert.strictEqual(targetKey, sourceKey.replace("item()?['subject']", "item()?['summary']"));
+  assert.strictEqual(actions.O2G_To_delete.inputs.where, "@not(contains(body('O2G_Source_keys'), " + targetKey + '))');
+  assert.strictEqual(actions.O2G_To_create.inputs.where, "@not(contains(body('O2G_Target_keys'), " + sourceKey + '))');
+  assert.strictEqual(actions.O2G_To_create.inputs.from, "@body('O2G_Source_events')");
+});
+
+// ---- パッケージと引数 ----
 
 test('package contains the five files of a legacy flow package', function() {
-  var names = pkg.buildPackageEntries({ source: SOURCE_ID }).map(function(e) { return e.name; });
+  var names = pkg.buildPackageEntries(OPTS).map(function(e) { return e.name; });
   assert.deepStrictEqual(names, [
     FLOW_DIR + 'apisMap.json',
     FLOW_DIR + 'connectionsMap.json',
@@ -187,7 +269,7 @@ test('package contains the five files of a legacy flow package', function() {
 
 test('manifest resources match the keys used by the flow maps', function() {
   var entries = {};
-  pkg.buildPackageEntries({ source: SOURCE_ID }).forEach(function(e) { entries[e.name] = JSON.parse(e.data); });
+  pkg.buildPackageEntries(OPTS).forEach(function(e) { entries[e.name] = JSON.parse(e.data); });
   var resources = entries['manifest.json'].resources;
   ['shared_office365', 'shared_googlecalendar'].forEach(function(api) {
     assert.ok(resources[entries[FLOW_DIR + 'apisMap.json'][api]], api);
@@ -196,45 +278,48 @@ test('manifest resources match the keys used by the flow maps', function() {
   });
   var flowKey = entries['Microsoft.Flow/flows/manifest.json'].flowAssets.assetPaths[0];
   assert.strictEqual(resources[flowKey].suggestedCreationType, 'New');
+  assert.strictEqual(entries['manifest.json'].details.displayName, 'Google Outlook Calendar Sync');
 });
 
-test('calendar names are embedded and no placeholder remains', function() {
-  var definition = builtDefinition({ source: SOURCE_ID, target: '予定表' });
-  var actions = definition.properties.definition.actions;
-  assert.strictEqual(actions.Target_calendar.inputs.where, "@equals(item()?['name'], '予定表')");
+test('Outlook calendar name is embedded, defaults to Calendar, and no placeholder remains', function() {
+  assert.strictEqual(actionsOf().Outlook_calendar.inputs.where, "@equals(item()?['name'], 'Calendar')");
+  var definition = builtDefinition({ outlook: '予定表' });
+  assert.strictEqual(definition.properties.definition.actions.Outlook_calendar.inputs.where, "@equals(item()?['name'], '予定表')");
   assert.ok(!/__[A-Z_]+__/.test(JSON.stringify(definition)));
 });
 
-test('target calendar name defaults to Calendar', function() {
-  var actions = builtDefinition({ source: SOURCE_ID }).properties.definition.actions;
-  assert.strictEqual(actions.Target_calendar.inputs.where, "@equals(item()?['name'], 'Calendar')");
-});
-
 test('quotes in calendar names are escaped for expressions and JSON', function() {
-  var entries = pkg.buildPackageEntries({ source: SOURCE_ID, target: 'Ryo\'s "Busy"' });
-  var entry = entries.filter(function(e) { return e.name === FLOW_DIR + 'definition.json'; })[0];
-  var where = JSON.parse(entry.data).properties.definition.actions.Target_calendar.inputs.where;
+  var where = actionsOf({ outlook: 'Ryo\'s "Busy"' }).Outlook_calendar.inputs.where;
   assert.strictEqual(where, '@equals(item()?[\'name\'], \'Ryo\'\'s "Busy"\')');
 });
 
-test('missing source name is rejected', function() {
-  assert.throws(function() { pkg.buildPackageEntries({}); }, /--source/);
+test('both Google calendars are required, must look like ids, and must differ', function() {
+  assert.throws(function() { pkg.buildPackageEntries({ googleTarget: TARGET_ID }); }, /--google-source/);
+  assert.throws(function() { pkg.buildPackageEntries({ googleSource: SOURCE_ID }); }, /--google-target/);
+  assert.throws(function() { pkg.buildPackageEntries({ googleSource: 'Busy Block', googleTarget: TARGET_ID }); }, /Google カレンダーの ID/);
+  assert.throws(function() { pkg.buildPackageEntries({ googleSource: SOURCE_ID, googleTarget: "x'@group.calendar.google.com" }); }, /Google カレンダーの ID/);
+  assert.throws(function() { pkg.buildPackageEntries({ googleSource: SOURCE_ID, googleTarget: SOURCE_ID }); }, /別のカレンダー/);
+  assert.doesNotThrow(function() { pkg.buildPackageEntries({ googleSource: 'someone@gmail.com', googleTarget: TARGET_ID }); });
 });
 
-test('parseArgs rejects unknown flags and missing values', function() {
-  assert.deepStrictEqual(pkg.parseArgs(['--source', 'A', '--target', 'B']), { source: 'A', target: 'B' });
-  assert.throws(function() { pkg.parseArgs(['--nope', 'x']); }, /不明な引数/);
-  assert.throws(function() { pkg.parseArgs(['--source']); }, /値がありません/);
+test('parseArgs maps flags and rejects unknown flags and missing values', function() {
+  assert.deepStrictEqual(
+    pkg.parseArgs(['--google-source', 'A', '--google-target', 'B', '--outlook', 'C', '--out', 'D']),
+    { googleSource: 'A', googleTarget: 'B', outlook: 'C', out: 'D' }
+  );
+  assert.throws(function() { pkg.parseArgs(['--source', 'x']); }, /不明な引数/);
+  assert.throws(function() { pkg.parseArgs(['--google-source']); }, /値がありません/);
 });
 
-test('CLI exits non-zero without --source and writes a zip with it', function() {
-  var failed = childProcess.spawnSync(process.execPath, [SCRIPT]);
+test('CLI exits non-zero without calendars and writes a zip with them', function() {
+  var failed = childProcess.spawnSync(process.execPath, [SCRIPT, '--google-source', SOURCE_ID]);
   assert.strictEqual(failed.status, 1);
 
   var out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'flowpkg-')), 'nested', 'flow.zip');
-  var ok = childProcess.spawnSync(process.execPath, [SCRIPT, '--source', SOURCE_ID, '--out', out]);
+  var ok = childProcess.spawnSync(process.execPath, [SCRIPT, '--google-source', SOURCE_ID, '--google-target', TARGET_ID, '--out', out]);
   assert.strictEqual(ok.status, 0, String(ok.stderr));
   assert.strictEqual(Object.keys(readZip(fs.readFileSync(out))).length, 5);
+  assert.strictEqual(path.basename(pkg.DEFAULT_OUT), 'calendar-sync.zip');
 });
 
 test('repo template carries no calendar ids or email addresses', function() {
@@ -244,11 +329,12 @@ test('repo template carries no calendar ids or email addresses', function() {
 });
 
 test('package carries no environment-specific identifiers', function() {
-  // 渡したコピー元IDは zip に入ってよい(生成物はリポに置かない)。それ以外の固有値が無いことを見る
-  var text = pkg.buildPackageEntries({ source: SOURCE_ID })
+  // 渡したカレンダーIDは zip に入ってよい(生成物はリポに置かない)。それ以外の固有値が無いことを見る
+  var text = pkg.buildPackageEntries(OPTS)
     .map(function(e) { return e.data; })
     .join('\n')
-    .split(SOURCE_ID).join('');
+    .split(SOURCE_ID).join('')
+    .split(TARGET_ID).join('');
   // パッケージ内の相互参照用に固定しているダミーキーだけを許可する
   var allowed = [
     '00000000-0000-0000-0000-000000000001',
