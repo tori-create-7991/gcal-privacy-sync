@@ -154,6 +154,7 @@ clasp push
    | `showAsBusy` | | このコピー先を「予定あり（busy）」として表示するか（省略で共通設定の `SHOW_AS_BUSY` を使用）。`true` でも `FREE_IF_LONGER_THAN_HOURS` を超える長い予定は「空き時間」になる |
    | `descriptionMode` | | コピー先の予定に表示するdescription。`'full'`(元イベントのdescriptionをそのままコピー) / `'link'`(元予定へのリンクのみ) / `'none'`(常に空文字、省略時のデフォルト) |
    | `includeOriginalLink` | | 後方互換用。`descriptionMode`未指定時のみ、`true`→`'link'`, `false`→`'none'`として扱われる |
+   | `includeUnresponded` | | `true` にすると、未回答の招待もこのコピー先にコピーする（共通設定 `EXCLUDE_NOT_ATTENDING` より優先。辞退した招待はコピーしない） |
    | `organizerDestinations` | | （任意）主催者などの条件で **別カレンダーへコピー先を切り替える**ルール配列（下記） |
 
    > 同期の追跡情報（どのソースイベントのコピーか）はdescriptionには一切書き込まず、予定の非表示メタデータ（`CalendarEvent.setTag`）に保持する。`descriptionMode: 'full'`にしても追跡用の文字列が混ざることはない。
@@ -292,7 +293,7 @@ function getSyncPairsRaw() {
 | `DAYS_BEFORE` | 過去何日分を同期 | `7` |
 | `DAYS_AFTER` | 未来何日分を同期 | `30` |
 | `COPY_ALL_DAY_EVENTS` | 終日イベントもコピー | `false` |
-| `EXCLUDE_NOT_ATTENDING` | 招待されているが「いいえ」または未回答の予定を同期対象から除外 | `true` |
+| `EXCLUDE_NOT_ATTENDING` | 招待されているが「いいえ」または未回答の予定を同期対象から除外。コピー先に `includeUnresponded: true` を付けると、そのコピー先にだけ未回答の招待もコピーする（辞退した招待は除外のまま） | `true` |
 | `FREE_IF_LONGER_THAN_HOURS` | この時間を超える予定は「予定あり」設定のコピー先でも「空き時間」としてコピーする（宿泊・旅行などで空き時間表示が何日も埋まるのを防ぐ）。`0` で無効 | `24` |
 | `DEBUG_MODE` | デバッグログを出力 | `false` |
 

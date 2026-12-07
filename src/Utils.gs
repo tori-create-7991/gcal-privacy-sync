@@ -196,12 +196,38 @@ function isExcludedTitle(title, excludeTitles) {
  * 自分が主催者(OWNER)・参加済み(YES)・保留(MAYBE)・招待者のいない単独の予定は対象外
  */
 function isNotAttending(event) {
+  return isDeclined(event) || isUnresponded(event);
+}
+
+/** 招待を辞退（いいえ）した予定か */
+function isDeclined(event) {
   try {
-    const status = event.getMyStatus();
-    return status === CalendarApp.GuestStatus.NO || status === CalendarApp.GuestStatus.INVITED;
+    return event.getMyStatus() === CalendarApp.GuestStatus.NO;
   } catch (e) {
     return false;
   }
+}
+
+/** 招待にまだ回答していない予定か */
+function isUnresponded(event) {
+  try {
+    return event.getMyStatus() === CalendarApp.GuestStatus.INVITED;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * 参加状況を理由にコピーしないかを判定する（CalendarApp に依存しない純粋関数）
+ * @param {boolean} declined - 辞退した予定か
+ * @param {boolean} unresponded - 未回答の予定か
+ * @param {boolean} excludeNotAttending - 共通設定 EXCLUDE_NOT_ATTENDING
+ * @param {boolean} includeUnresponded - コピー先の includeUnresponded（true なら未回答はコピーする）
+ */
+function shouldSkipByAttendance(declined, unresponded, excludeNotAttending, includeUnresponded) {
+  if (!excludeNotAttending) return false;
+  if (declined) return true;
+  return unresponded && includeUnresponded !== true;
 }
 
 /**

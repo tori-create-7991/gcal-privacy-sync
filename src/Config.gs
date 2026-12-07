@@ -18,6 +18,9 @@ var SOURCE_ID_TAG_KEY = 'gcalPrivacySync.sourceId';
  * eventTitle / eventColor を省略するとソース側のデフォルト値が使われる。
  * showAsBusy / includeOriginalLink もコピー先ごとに指定可能（省略で共通設定にフォールバック）。
  *
+ * includeUnresponded（コピー先ごと、任意）: true にすると、EXCLUDE_NOT_ATTENDING が有効でも
+ * 未回答の招待はこのコピー先にだけコピーする（辞退した招待は引き続きコピーしない）。
+ *
  * descriptionMode（コピー先ごと、任意）: コピー先の予定に表示するdescriptionの内容。
  *   'full' - 元イベントのdescriptionをそのままコピー
  *   'link' - 元予定へのリンクのみ
@@ -98,6 +101,7 @@ function getSyncPairs() {
           includeOriginalLink: d.includeOriginalLink,
           descriptionMode: d.descriptionMode,
           organizerDestinations: d.organizerDestinations,
+          includeUnresponded: d.includeUnresponded,
         };
       });
     } else {
@@ -118,6 +122,7 @@ function getSyncPairs() {
         includeOriginalLink: dest.includeOriginalLink,
         descriptionMode: dest.descriptionMode,
         organizerDestinations: dest.organizerDestinations,
+        includeUnresponded: dest.includeUnresponded,
       });
     });
   });
