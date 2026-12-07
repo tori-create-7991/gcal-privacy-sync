@@ -358,13 +358,14 @@ Outlookで購読したカレンダーは「別の予定表」として扱われ�
   - 件名はコピー元のものをそのまま使います。伏せたい場合は、上の「中継カレンダー」手順2で `destinations` に指定する `eventTitle` で匿名化してください
 - Outlook → Google
   - 件名はそのままコピーします。空き時間（free）の予定と終日予定もコピーします
+  - 他の人から招待された会議も、既定の予定表に入っていればコピーします（未回答・仮承諾を含む）。辞退して予定表から消えた会議はコピーしません
   - Google Calendar コネクタは予定あり/空きを指定できないため、Google 側ではすべて「予定あり」になります。空き扱いにしたい場合は、GAS のコピー先の `showAsBusy` や `FREE_IF_LONGER_THAN_HOURS` で調整してください
 
 #### 手順
 
 1. Google → Outlook のコピー元にする Google カレンダーの **カレンダーID** を調べる（Googleカレンダーの設定 → 対象カレンダー →「カレンダーの統合」→「カレンダー ID」。例: `xxxx@group.calendar.google.com`）
 2. Outlook → Google のコピー先にする**専用カレンダー**を Google で新規作成し（例: `Outlook Copy`）、同じようにカレンダー ID を調べる
-3. インポート用の zip を生成する。`--outlook` は既定の予定表の Outlook 上の名前（省略時は `Calendar`。日本語環境では `予定表`）
+3. インポート用の zip を生成する。`--outlook` は既定の予定表の名前（省略時は `Calendar`）。Outlook の画面が日本語で「予定表」と表示されていても、コネクタが返す名前は `Calendar` なので、通常は省略してよい
 
    ```bash
    npm run build:flow -- --google-source "xxxx@group.calendar.google.com" --google-target "yyyy@group.calendar.google.com" --outlook "Calendar"
@@ -376,7 +377,7 @@ Outlookで購読したカレンダーは「別の予定表」として扱われ�
 6. 「関連リソース」の2つの接続で「インポート時に選択」を開き、それぞれ自分の接続を選ぶ（無ければ新規作成）→「インポート」
    - Office 365 Outlook: 会社のアカウント
    - Google Calendar: 2つの Google カレンダーを持つ Google アカウント
-7. フロー `Google Outlook Calendar Sync` を開き、`O2G_Create_event`（Google の「Create an event」）の件名・開始・終了・終日・説明が埋まっていることを確認する（空欄になっていたら、`O2G_Create_new` の値を入れ直して保存する）
+7. フロー `Google Outlook Calendar Sync` を開き、`O2G_Create_event`（Google の「Create an event」）の件名・開始・終了・終日・説明（`[OutlookSync]` で始まる）が埋まっていることを確認する。空欄やインポート時の `WorkflowOperationParametersExtraParameter` エラーが出る場合は、古いリポジトリで zip を作っています。最新にして zip を作り直してください
 8. フローをオンにして「テスト」で手動実行し、Outlook の既定の予定表と Google の専用カレンダーに予定が入ることを確認する。もう一度実行して、作成・削除が両方向とも 0 件なら正常（終日予定が毎回作り直される場合は報告してください）
 9. GAS の `SYNC_PAIRS_JSON` で、ICS 取り込みカレンダーをコピー元にしていたペアの `sourceCalendarId` を専用カレンダーの ID に差し替える。動作を確認したら、Google 側の ICS 取り込みカレンダーと Outlook 側の購読は削除してよい
 
@@ -386,7 +387,8 @@ Outlook側の予定表はIDではなく名前で実行時に探すため、イ�
 
 - 反映の遅れは最大15分（＋GAS側の同期間隔）です
 - Outlook 側は1回に最大256件（Google → Outlook の書き込み先は999件）、Google 側は一覧の1ページ目（最大250件）までしか読めません。60日分がそれを超えると取りこぼします
-- 指定した名前のOutlook予定表が見つからない場合、フローは何も削除せずに失敗します。実行履歴でエラーを確認してください
+- 指定した名前のOutlook予定表が見つからない場合、フローは何も削除せずに失敗します（実行履歴に `Parameter 'calendarId' cannot be null or empty.` と出ます）。`--outlook` を見直して zip を作り直してください
+- `--google-source` に、Outlook の予定を取り込んだカレンダー（ICS 取り込みや、それをコピー元にした中継カレンダー）を含めないでください。Outlook → Google の専用カレンダーと同じ予定が別経路で Outlook に戻り、重複します
 - フローをやめるときは、フローをオフにしたあと、Outlookでカテゴリ `GcalSync` の予定を絞り込んで削除し、Google の専用カレンダーを削除してください
 
 ### 戻ってきたコピーを無視する（`excludeTitles`）

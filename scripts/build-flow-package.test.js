@@ -239,9 +239,9 @@ test('O2G: deletion only targets events the flow created', function() {
   assert.strictEqual(actions.O2G_To_delete.inputs.from, "@body('O2G_Target_events')");
   assert.strictEqual(actions.O2G_Delete_stale.foreach, "@body('O2G_To_delete')");
   var params = actions.O2G_Create_new.actions.O2G_Create_event.inputs.parameters;
-  assert.ok(params['item/description'].startsWith(MARKER));
-  assert.strictEqual(params['item/summary'], "@items('O2G_Create_new')?['subject']");
-  assert.strictEqual(params['item/isAllDay'], "@items('O2G_Create_new')?['isAllDay']");
+  assert.ok(params['newEvent/description'].startsWith(MARKER));
+  assert.strictEqual(params['newEvent/summary'], "@items('O2G_Create_new')?['subject']");
+  assert.strictEqual(params['newEvent/isAllDay'], "@items('O2G_Create_new')?['isAllDay']");
 });
 
 test('O2G: source and target are compared with the same key', function() {

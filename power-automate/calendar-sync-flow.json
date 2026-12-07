@@ -469,11 +469,11 @@
                 },
                 "parameters": {
                   "calendarId": "__GOOGLE_TARGET_ID__",
-                  "item/summary": "@items('O2G_Create_new')?['subject']",
-                  "item/start": "@items('O2G_Create_new')?['start']",
-                  "item/end": "@items('O2G_Create_new')?['end']",
-                  "item/isAllDay": "@items('O2G_Create_new')?['isAllDay']",
-                  "item/description": "[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。"
+                  "newEvent/summary": "@items('O2G_Create_new')?['subject']",
+                  "newEvent/start": "@items('O2G_Create_new')?['start']",
+                  "newEvent/end": "@items('O2G_Create_new')?['end']",
+                  "newEvent/isAllDay": "@items('O2G_Create_new')?['isAllDay']",
+                  "newEvent/description": "[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。"
                 },
                 "authentication": "@parameters('$authentication')"
               }
