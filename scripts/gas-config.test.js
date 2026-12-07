@@ -274,3 +274,39 @@ test('default config in the repo still expands without excludeTitles', function(
     assert.strictEqual(pair.excludeTitles, undefined);
   });
 });
+
+test('shouldSkipByAttendance skips declined and unresponded invites by default', function() {
+  assert.strictEqual(utils.shouldSkipByAttendance(true, false, true, undefined), true);
+  assert.strictEqual(utils.shouldSkipByAttendance(false, true, true, undefined), true);
+  assert.strictEqual(utils.shouldSkipByAttendance(false, false, true, undefined), false);
+});
+
+test('shouldSkipByAttendance keeps unresponded invites only when includeUnresponded is true', function() {
+  assert.strictEqual(utils.shouldSkipByAttendance(false, true, true, true), false);
+  assert.strictEqual(utils.shouldSkipByAttendance(true, false, true, true), true);
+  assert.strictEqual(utils.shouldSkipByAttendance(false, true, true, false), true);
+  assert.strictEqual(utils.shouldSkipByAttendance(false, true, true, 'true'), true);
+});
+
+test('shouldSkipByAttendance copies everything when EXCLUDE_NOT_ATTENDING is off', function() {
+  assert.strictEqual(utils.shouldSkipByAttendance(true, false, false, undefined), false);
+  assert.strictEqual(utils.shouldSkipByAttendance(false, true, false, undefined), false);
+});
+
+test('includeUnresponded survives injection and expansion per destination', function() {
+  var configPath = inject([
+    {
+      name: 'gd',
+      sourceCalendarId: 'src@example.com',
+      eventTitle: '予定あり',
+      destinations: [
+        { calendarId: 'all@group.calendar.google.com' },
+        { calendarId: 'share@group.calendar.google.com', showAsBusy: true, includeUnresponded: true },
+      ],
+    },
+  ]);
+  var pairs = plain(loadGas([configPath]).getSyncPairs());
+  assert.strictEqual(pairs[0].includeUnresponded, undefined);
+  assert.strictEqual(pairs[1].includeUnresponded, true);
+  assert.strictEqual(pairs[1].showAsBusy, true);
+});
