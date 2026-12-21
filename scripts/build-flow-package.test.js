@@ -219,16 +219,27 @@ test('O2G: free and all-day events are kept, all-day as dates', function() {
 /** O2G_Source_events.description の式を、使っている関数だけ JS で再現して評価する */
 function evalDescription(event) {
   var expr = actionsOf().O2G_Source_events.inputs.select.description.replace(/^@/, '');
-  var js = expr.replace(/\bif\(/g, 'iff(').replace(/\bor\(/g, 'or_(').replace(/\?\[/g, '[');
+  var js = expr.replace(/\bif\(/g, 'iff(').replace(/\bor\(/g, 'or_(').replace(/\band\(/g, 'and_(').replace(/\?\[/g, '[');
   var fns = {
     coalesce: function() { return Array.prototype.slice.call(arguments).find(function(x) { return x != null; }); },
     contains: function(s, x) { return s.indexOf(x) !== -1; },
     first: function(a) { return a[0]; },
     last: function(a) { return a[a.length - 1]; },
     split: function(s, d) { return s.split(d); },
-    substring: function(s, i, n) { return n == null ? s.substring(i) : s.substr(i, n); },
+    // 実環境と同じく、範囲外の指定はエラーにする(式が範囲内に収まっていることを確かめる)
+    substring: function(s, i, n) {
+      if (i < 0 || i > s.length || (n != null && (n < 0 || i + n > s.length))) throw new Error('substring out of range');
+      return n == null ? s.substring(i) : s.substr(i, n);
+    },
     add: function(a, b) { return a + b; },
-    indexOf: function(s, x) { return s.indexOf(x); },
+    // Logic Apps の indexOf は大文字小文字を区別しない
+    indexOf: function(s, x) { return s.toLowerCase().indexOf(x.toLowerCase()); },
+    toLower: function(s) { return s.toLowerCase(); },
+    max: Math.max,
+    min: Math.min,
+    less: function(a, b) { return a < b; },
+    greaterOrEquals: function(a, b) { return a >= b; },
+    and_: function(a, b) { return a && b; },
     trim: function(s) { return s.trim(); },
     empty: function(s) { return !s; },
     concat: function() { return Array.prototype.join.call(arguments, ''); },
@@ -255,22 +266,42 @@ test('O2G: the Outlook body is copied into the Google description', function() {
   assert.strictEqual(evalDescription({}), '');
   // Google の説明欄の上限を超えないよう本文は 7000 文字で切る
   assert.strictEqual(evalDescription({ isHtml: false, body: 'x'.repeat(9000) }).length, 7002);
+  assert.strictEqual(evalDescription({ isHtml: false, body: 'short' }), '\n\nshort');
+  // タグは大文字でもよく、最初の <body> から </body> までを使う
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<HTML><HEAD></HEAD><BODY>a <body> b</BODY></HTML>' }), '<br><br>a <body> b');
+  // <body> が無い HTML や閉じタグが無い HTML でも失敗しない
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<p>x</p>' }), '<br><br><p>x</p>');
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<body class=a>x' }), '<br><br>x');
+  // プレーンテキスト中の <body> は本文の一部として扱う
+  assert.strictEqual(evalDescription({ isHtml: false, body: 'see <body> tag' }), '\n\nsee <body> tag');
+});
+
+test('O2G: if creating with the body fails, the event is created without it', function() {
+  var actions = actionsOf().O2G_Create_new.actions;
+  var fallback = actions.O2G_Create_event_without_body;
+  assert.deepStrictEqual(fallback.runAfter, { O2G_Create_event: ['Failed'] });
+  assert.ok(fallback.inputs.parameters['newEvent/description'].startsWith(MARKER));
+  assert.doesNotMatch(fallback.inputs.parameters['newEvent/description'], /description'\]/);
+  var main = actions.O2G_Create_event.inputs.parameters;
+  Object.keys(main).forEach(function(k) {
+    if (k !== 'newEvent/description') assert.deepStrictEqual(fallback.inputs.parameters[k], main[k], k);
+  });
 });
 
 test('O2G: writes only to the target Google calendar', function() {
   var all = collectActions(actionsOf(), {});
-  ['O2G_Get_target_events', 'O2G_Delete_event', 'O2G_Create_event'].forEach(function(name) {
+  ['O2G_Get_target_events', 'O2G_Delete_event', 'O2G_Create_event', 'O2G_Create_event_without_body'].forEach(function(name) {
     assert.strictEqual(all[name].inputs.host.apiId, GOOGLE_API, name);
     assert.strictEqual(all[name].inputs.parameters.calendarId, TARGET_ID, name);
   });
   assert.strictEqual(all.O2G_Delete_event.inputs.host.operationId, 'DeleteEvent');
   assert.strictEqual(all.O2G_Create_event.inputs.host.operationId, 'CreateEvent');
-  // Google に書き込むのは O2G のこの 2 つだけ
+  // Google に書き込むのは O2G のこの 3 つだけ
   var writers = Object.keys(all).filter(function(n) {
     var host = all[n].inputs && all[n].inputs.host;
     return host && host.apiId === GOOGLE_API && host.operationId !== 'ListEvents';
   });
-  assert.deepStrictEqual(writers.sort(), ['O2G_Create_event', 'O2G_Delete_event']);
+  assert.deepStrictEqual(writers.sort(), ['O2G_Create_event', 'O2G_Create_event_without_body', 'O2G_Delete_event']);
 });
 
 test('O2G: deletion only targets events the flow created', function() {

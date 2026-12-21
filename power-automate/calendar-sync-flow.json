@@ -328,7 +328,7 @@
               "start": "@if(equals(item()?['isAllDay'], true), formatDateTime(item()?['start'], 'yyyy-MM-dd'), formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm:ssZ'))",
               "end": "@if(equals(item()?['isAllDay'], true), formatDateTime(item()?['end'], 'yyyy-MM-dd'), formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm:ssZ'))",
               "isAllDay": "@equals(item()?['isAllDay'], true)",
-              "description": "@if(empty(trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], '')))), '', concat(if(or(equals(item()?['isHtml'], true), contains(coalesce(item()?['body'], ''), '<html')), '<br><br>', decodeUriComponent('%0A%0A')), if(greater(length(trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], '')))), 7000), substring(trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], ''))), 0, 7000), trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], ''))))))"
+              "description": "@if(empty(trim(if(and(or(equals(item()?['isHtml'], true), contains(toLower(coalesce(item()?['body'], '')), '<html')), greaterOrEquals(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), substring(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1)), 0, if(less(indexOf(toLower(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), '</body>'), 0), length(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), indexOf(toLower(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), '</body>'))), coalesce(item()?['body'], '')))), '', concat(if(or(equals(item()?['isHtml'], true), contains(toLower(coalesce(item()?['body'], '')), '<html')), '<br><br>', decodeUriComponent('%0A%0A')), substring(trim(if(and(or(equals(item()?['isHtml'], true), contains(toLower(coalesce(item()?['body'], '')), '<html')), greaterOrEquals(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), substring(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1)), 0, if(less(indexOf(toLower(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), '</body>'), 0), length(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), indexOf(toLower(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), '</body>'))), coalesce(item()?['body'], ''))), 0, min(length(trim(if(and(or(equals(item()?['isHtml'], true), contains(toLower(coalesce(item()?['body'], '')), '<html')), greaterOrEquals(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), substring(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1)), 0, if(less(indexOf(toLower(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), '</body>'), 0), length(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), indexOf(toLower(substring(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), add(indexOf(substring(coalesce(item()?['body'], ''), max(indexOf(toLower(coalesce(item()?['body'], '')), '<body'), 0)), '>'), 1))), '</body>'))), coalesce(item()?['body'], '')))), 7000))))"
             }
           }
         },
@@ -475,6 +475,30 @@
                   "newEvent/end": "@items('O2G_Create_new')?['end']",
                   "newEvent/isAllDay": "@items('O2G_Create_new')?['isAllDay']",
                   "newEvent/description": "@concat('[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。', coalesce(items('O2G_Create_new')?['description'], ''))"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "O2G_Create_event_without_body": {
+              "runAfter": {
+                "O2G_Create_event": [
+                  "Failed"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_googlecalendar",
+                  "connectionName": "shared_googlecalendar",
+                  "operationId": "CreateEvent"
+                },
+                "parameters": {
+                  "calendarId": "__GOOGLE_TARGET_ID__",
+                  "newEvent/summary": "@items('O2G_Create_new')?['subject']",
+                  "newEvent/start": "@items('O2G_Create_new')?['start']",
+                  "newEvent/end": "@items('O2G_Create_new')?['end']",
+                  "newEvent/isAllDay": "@items('O2G_Create_new')?['isAllDay']",
+                  "newEvent/description": "[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。"
                 },
                 "authentication": "@parameters('$authentication')"
               }
