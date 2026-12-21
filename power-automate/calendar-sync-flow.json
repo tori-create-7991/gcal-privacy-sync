@@ -327,7 +327,8 @@
               "subject": "@coalesce(item()?['subject'], '')",
               "start": "@if(equals(item()?['isAllDay'], true), formatDateTime(item()?['start'], 'yyyy-MM-dd'), formatDateTime(item()?['start'], 'yyyy-MM-ddTHH:mm:ssZ'))",
               "end": "@if(equals(item()?['isAllDay'], true), formatDateTime(item()?['end'], 'yyyy-MM-dd'), formatDateTime(item()?['end'], 'yyyy-MM-ddTHH:mm:ssZ'))",
-              "isAllDay": "@equals(item()?['isAllDay'], true)"
+              "isAllDay": "@equals(item()?['isAllDay'], true)",
+              "description": "@if(empty(trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], '')))), '', concat(if(or(equals(item()?['isHtml'], true), contains(coalesce(item()?['body'], ''), '<html')), '<br><br>', decodeUriComponent('%0A%0A')), if(greater(length(trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], '')))), 7000), substring(trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], ''))), 0, 7000), trim(if(contains(coalesce(item()?['body'], ''), '<body'), first(split(substring(last(split(coalesce(item()?['body'], ''), '<body')), add(indexOf(last(split(coalesce(item()?['body'], ''), '<body')), '>'), 1)), '</body>')), coalesce(item()?['body'], ''))))))"
             }
           }
         },
@@ -473,7 +474,7 @@
                   "newEvent/start": "@items('O2G_Create_new')?['start']",
                   "newEvent/end": "@items('O2G_Create_new')?['end']",
                   "newEvent/isAllDay": "@items('O2G_Create_new')?['isAllDay']",
-                  "newEvent/description": "[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。"
+                  "newEvent/description": "@concat('[OutlookSync] Outlook to Google Sync が作成した予定です。手で編集すると次の同期で作り直されます。', coalesce(items('O2G_Create_new')?['description'], ''))"
                 },
                 "authentication": "@parameters('$authentication')"
               }
