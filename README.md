@@ -359,6 +359,8 @@ Outlookで購読したカレンダーは「別の予定表」として扱われ�
   - 件名はコピー元のものをそのまま使います。伏せたい場合は、上の「中継カレンダー」手順2で `destinations` に指定する `eventTitle` で匿名化してください
 - Outlook → Google
   - 件名はそのままコピーします。空き時間（free）の予定と終日予定もコピーします
+  - Outlook の本文（説明）も、Google の説明欄の `[OutlookSync]` の行の後ろにコピーします。HTML の本文は `<body>` の中身だけを使い、7000文字を超える分は切り捨てます。本文付きで作れなかった場合（長すぎるなど）は、本文なしで作ります。会社の予定の本文が Google 側に入るので、扱いに問題がないか確認してから使ってください
+  - 同期は件名・開始・終了で比較するため、本文だけを変えた場合は Google 側に反映されません（件名か時間が変わると作り直され、そのときの本文が入ります）。この機能を入れる前にコピー済みの予定も、作り直されるまで本文は空のままです
   - 他の人から招待された会議も、既定の予定表に入っていればコピーします（未回答・仮承諾を含む）。辞退して予定表から消えた会議はコピーしません
   - Google Calendar コネクタは予定あり/空きを指定できないため、Google 側ではすべて「予定あり」になります。空き扱いにしたい場合は、GAS のコピー先の `showAsBusy` や `FREE_IF_LONGER_THAN_HOURS` で調整してください
 
@@ -378,7 +380,7 @@ Outlookで購読したカレンダーは「別の予定表」として扱われ�
 6. 「関連リソース」の2つの接続で「インポート時に選択」を開き、それぞれ自分の接続を選ぶ（無ければ新規作成）→「インポート」
    - Office 365 Outlook: 会社のアカウント
    - Google Calendar: 2つの Google カレンダーを持つ Google アカウント
-7. フロー `Google Outlook Calendar Sync` を開き、`O2G_Create_event`（Google の「Create an event」）の件名・開始・終了・終日・説明（`[OutlookSync]` で始まる）が埋まっていることを確認する。空欄やインポート時の `WorkflowOperationParametersExtraParameter` エラーが出る場合は、古いリポジトリで zip を作っています。最新にして zip を作り直してください
+7. フロー `Google Outlook Calendar Sync` を開き、`O2G_Create_event`（Google の「Create an event」）の件名・開始・終了・終日・説明（`[OutlookSync]` で始まり、Outlook の本文が続く）が埋まっていることを確認する。空欄やインポート時の `WorkflowOperationParametersExtraParameter` エラーが出る場合は、古いリポジトリで zip を作っています。最新にして zip を作り直してください
 8. フローをオンにして「テスト」で手動実行し、Outlook の既定の予定表と Google の専用カレンダーに予定が入ることを確認する。もう一度実行して、作成・削除が両方向とも 0 件なら正常（終日予定が毎回作り直される場合は報告してください）
 9. GAS の `SYNC_PAIRS_JSON` で、ICS 取り込みカレンダーをコピー元にしていたペアの `sourceCalendarId` を専用カレンダーの ID に差し替える。動作を確認したら、Google 側の ICS 取り込みカレンダーと Outlook 側の購読は削除してよい
 

@@ -211,25 +211,97 @@ test('O2G: free and all-day events are kept, all-day as dates', function() {
   var actions = actionsOf();
   assert.doesNotMatch(actions.O2G_Own_source_events.inputs.where, /showAs|isAllDay/);
   var select = actions.O2G_Source_events.inputs.select;
-  assert.deepStrictEqual(Object.keys(select).sort(), ['end', 'isAllDay', 'start', 'subject']);
+  assert.deepStrictEqual(Object.keys(select).sort(), ['description', 'end', 'isAllDay', 'start', 'subject']);
   assert.match(select.start, /isAllDay.*'yyyy-MM-dd'\).*'yyyy-MM-ddTHH:mm:ssZ'\)/);
   assert.match(select.end, /isAllDay.*'yyyy-MM-dd'\).*'yyyy-MM-ddTHH:mm:ssZ'\)/);
 });
 
+/** O2G_Source_events.description の式を、使っている関数だけ JS で再現して評価する */
+function evalDescription(event) {
+  var expr = actionsOf().O2G_Source_events.inputs.select.description.replace(/^@/, '');
+  var js = expr.replace(/\bif\(/g, 'iff(').replace(/\bor\(/g, 'or_(').replace(/\band\(/g, 'and_(').replace(/\?\[/g, '[');
+  var fns = {
+    coalesce: function() { return Array.prototype.slice.call(arguments).find(function(x) { return x != null; }); },
+    contains: function(s, x) { return s.indexOf(x) !== -1; },
+    first: function(a) { return a[0]; },
+    last: function(a) { return a[a.length - 1]; },
+    split: function(s, d) { return s.split(d); },
+    // 実環境と同じく、範囲外の指定はエラーにする(式が範囲内に収まっていることを確かめる)
+    substring: function(s, i, n) {
+      if (i < 0 || i > s.length || (n != null && (n < 0 || i + n > s.length))) throw new Error('substring out of range');
+      return n == null ? s.substring(i) : s.substr(i, n);
+    },
+    add: function(a, b) { return a + b; },
+    // Logic Apps の indexOf は大文字小文字を区別しない
+    indexOf: function(s, x) { return s.toLowerCase().indexOf(x.toLowerCase()); },
+    toLower: function(s) { return s.toLowerCase(); },
+    max: Math.max,
+    min: Math.min,
+    less: function(a, b) { return a < b; },
+    greaterOrEquals: function(a, b) { return a >= b; },
+    and_: function(a, b) { return a && b; },
+    trim: function(s) { return s.trim(); },
+    empty: function(s) { return !s; },
+    concat: function() { return Array.prototype.join.call(arguments, ''); },
+    iff: function(c, a, b) { return c ? a : b; },
+    equals: function(a, b) { return a === b; },
+    or_: function(a, b) { return a || b; },
+    greater: function(a, b) { return a > b; },
+    length: function(s) { return s.length; },
+    decodeUriComponent: decodeURIComponent,
+  };
+  var names = Object.keys(fns);
+  var fn = Function.apply(null, names.concat(['item', 'return ' + js]));
+  return fn.apply(null, names.map(function(n) { return fns[n]; }).concat([function() { return event; }]));
+}
+
+test('O2G: the Outlook body is copied into the Google description', function() {
+  // HTML はヘッダ(style 等)を捨てて <body> の中身だけを使う
+  assert.strictEqual(
+    evalDescription({ isHtml: true, body: '<html><head><style>p{}</style></head><body lang="ja"><p>議題</p></body></html>' }),
+    '<br><br><p>議題</p>'
+  );
+  assert.strictEqual(evalDescription({ isHtml: false, body: 'line1\nline2' }), '\n\nline1\nline2');
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<html><body>  </body></html>' }), '');
+  assert.strictEqual(evalDescription({}), '');
+  // Google の説明欄の上限を超えないよう本文は 7000 文字で切る
+  assert.strictEqual(evalDescription({ isHtml: false, body: 'x'.repeat(9000) }).length, 7002);
+  assert.strictEqual(evalDescription({ isHtml: false, body: 'short' }), '\n\nshort');
+  // タグは大文字でもよく、最初の <body> から </body> までを使う
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<HTML><HEAD></HEAD><BODY>a <body> b</BODY></HTML>' }), '<br><br>a <body> b');
+  // <body> が無い HTML や閉じタグが無い HTML でも失敗しない
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<p>x</p>' }), '<br><br><p>x</p>');
+  assert.strictEqual(evalDescription({ isHtml: true, body: '<body class=a>x' }), '<br><br>x');
+  // プレーンテキスト中の <body> は本文の一部として扱う
+  assert.strictEqual(evalDescription({ isHtml: false, body: 'see <body> tag' }), '\n\nsee <body> tag');
+});
+
+test('O2G: if creating with the body fails, the event is created without it', function() {
+  var actions = actionsOf().O2G_Create_new.actions;
+  var fallback = actions.O2G_Create_event_without_body;
+  assert.deepStrictEqual(fallback.runAfter, { O2G_Create_event: ['Failed'] });
+  assert.ok(fallback.inputs.parameters['newEvent/description'].startsWith(MARKER));
+  assert.doesNotMatch(fallback.inputs.parameters['newEvent/description'], /description'\]/);
+  var main = actions.O2G_Create_event.inputs.parameters;
+  Object.keys(main).forEach(function(k) {
+    if (k !== 'newEvent/description') assert.deepStrictEqual(fallback.inputs.parameters[k], main[k], k);
+  });
+});
+
 test('O2G: writes only to the target Google calendar', function() {
   var all = collectActions(actionsOf(), {});
-  ['O2G_Get_target_events', 'O2G_Delete_event', 'O2G_Create_event'].forEach(function(name) {
+  ['O2G_Get_target_events', 'O2G_Delete_event', 'O2G_Create_event', 'O2G_Create_event_without_body'].forEach(function(name) {
     assert.strictEqual(all[name].inputs.host.apiId, GOOGLE_API, name);
     assert.strictEqual(all[name].inputs.parameters.calendarId, TARGET_ID, name);
   });
   assert.strictEqual(all.O2G_Delete_event.inputs.host.operationId, 'DeleteEvent');
   assert.strictEqual(all.O2G_Create_event.inputs.host.operationId, 'CreateEvent');
-  // Google に書き込むのは O2G のこの 2 つだけ
+  // Google に書き込むのは O2G のこの 3 つだけ
   var writers = Object.keys(all).filter(function(n) {
     var host = all[n].inputs && all[n].inputs.host;
     return host && host.apiId === GOOGLE_API && host.operationId !== 'ListEvents';
   });
-  assert.deepStrictEqual(writers.sort(), ['O2G_Create_event', 'O2G_Delete_event']);
+  assert.deepStrictEqual(writers.sort(), ['O2G_Create_event', 'O2G_Create_event_without_body', 'O2G_Delete_event']);
 });
 
 test('O2G: deletion only targets events the flow created', function() {
@@ -239,7 +311,9 @@ test('O2G: deletion only targets events the flow created', function() {
   assert.strictEqual(actions.O2G_To_delete.inputs.from, "@body('O2G_Target_events')");
   assert.strictEqual(actions.O2G_Delete_stale.foreach, "@body('O2G_To_delete')");
   var params = actions.O2G_Create_new.actions.O2G_Create_event.inputs.parameters;
-  assert.ok(params['newEvent/description'].startsWith(MARKER));
+  // 目印は説明欄の先頭に固定し、その後ろに Outlook の本文を続ける
+  assert.ok(params['newEvent/description'].startsWith("@concat('" + MARKER));
+  assert.ok(params['newEvent/description'].includes("items('O2G_Create_new')?['description']"));
   assert.strictEqual(params['newEvent/summary'], "@items('O2G_Create_new')?['subject']");
   assert.strictEqual(params['newEvent/isAllDay'], "@items('O2G_Create_new')?['isAllDay']");
 });
